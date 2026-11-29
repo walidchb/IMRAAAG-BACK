@@ -7,6 +7,7 @@ import { AdminOriginGuard } from './admin-auth/admin-origin.guard';
 import { AdminAuthController } from './admin-auth/admin-auth.controller';
 import { AdminAccountsController } from './admin-accounts/admin-accounts.controller';
 import { AdminStoresController } from './admin-stores/admin-stores.controller';
+import { AdminProductsController } from './admin-products/admin-products.controller';
 import { IS_PUBLIC_KEY } from '../auth/decorators/public.decorator';
 
 const ADMIN_SECRET = 'admin-secret-for-test-only';
@@ -96,5 +97,39 @@ describe('Admin/seller boundary', () => {
     expect(
       Reflect.getMetadata(PATH_METADATA, AdminAccountsController.prototype[deleteRoutes[0]]),
     ).toBe(':id');
+  });
+
+  it('admin products controller is admin-protected and exposes the intended paths', () => {
+    expect(Reflect.getMetadata(PATH_METADATA, AdminProductsController)).toBe('admin/products');
+    expect(Reflect.getMetadata(IS_PUBLIC_KEY, AdminProductsController)).toBe(true);
+    expect(Reflect.getMetadata(GUARDS_METADATA, AdminProductsController)).toEqual([
+      AdminJwtAuthGuard,
+      AdminOriginGuard,
+    ]);
+
+    const names = methodNames(AdminProductsController.prototype);
+    expect(names.some((name) => /register|signup/i.test(name))).toBe(false);
+    expect(names).toHaveLength(6);
+
+    const paths = names.map((name) =>
+      String(
+        Reflect.getMetadata(
+          PATH_METADATA,
+          AdminProductsController.prototype[name as keyof AdminProductsController],
+        ) ?? '',
+      ),
+    );
+    expect(paths).toEqual(
+      expect.arrayContaining(['categories', ':id', ':id/archive', ':id/restore']),
+    );
+
+    const writeRoutes = names.filter(
+      (name) =>
+        name !== 'list' &&
+        name !== 'categories' &&
+        name !== 'get' &&
+        ['update', 'archive', 'restore'].includes(name),
+    );
+    expect(writeRoutes).toHaveLength(3);
   });
 });

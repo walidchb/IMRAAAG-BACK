@@ -310,6 +310,17 @@ export class AuthService {
       throw new AppException(AppErrorCode.AUTH_INVALID_REFRESH_TOKEN);
     }
 
+    // A disabled account must never mint a new session from a refresh token it still holds.
+    // Clear the stale token so the client cannot keep retrying with it. A legacy row without
+    // `isActive` is treated as Active (the schema default), matching the admin list rule.
+    if (user.isActive === false) {
+      await this.userModel.findByIdAndUpdate(user._id, {
+        refreshToken: null,
+        refreshTokenExpiresAt: null,
+      });
+      throw new AppException(AppErrorCode.AUTH_ACCOUNT_DISABLED);
+    }
+
     if (user.refreshTokenExpiresAt && user.refreshTokenExpiresAt < new Date()) {
       await this.userModel.findByIdAndUpdate(user._id, {
         refreshToken: null,

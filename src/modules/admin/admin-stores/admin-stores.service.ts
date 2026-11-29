@@ -4,6 +4,10 @@ import { Model, Types } from 'mongoose';
 import { Store, StoreDocument } from '../../stores/schemas/store.schema';
 import { User, UserDocument } from '../../users/schemas/user.schema';
 import {
+  Subscription,
+  SubscriptionDocument,
+} from '../../subscriptions/schemas/subscription.schema';
+import {
   StoresService,
   type StoreAdminStatusActor,
 } from '../../stores/stores.service';
@@ -15,9 +19,11 @@ import {
   AdminStoreOwnerDto,
   AdminStoreOwnerSource,
   AdminStoreSource,
+  AdminStoreSubscriptionSource,
   toAdminStoreDetail,
   toAdminStoreListItem,
   toAdminStoreOwner,
+  toAdminStoreSubscription,
 } from './mappers/admin-store-response.mapper';
 
 export interface AdminStoreListResult {
@@ -53,6 +59,8 @@ export class AdminStoresService {
     @InjectModel(Store.name) private readonly storeModel: Model<StoreDocument>,
     @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
     private readonly storesService: StoresService,
+    @InjectModel(Subscription.name)
+    private readonly subscriptionModel: Model<SubscriptionDocument>,
   ) {}
 
   async list(query: AdminStoreQueryDto): Promise<AdminStoreListResult> {
@@ -120,9 +128,17 @@ export class AdminStoresService {
     ]);
 
     const stores = docs as unknown as AdminStoreSource[];
-    const owners = await this.resolveOwners(stores);
+    const [owners, subscriptions] = await Promise.all([
+      this.resolveOwners(stores),
+      this.resolveSubscriptions(stores),
+    ]);
+    const now = new Date();
     const items = stores.map((store) =>
-      toAdminStoreListItem(store, owners.get(String(store._id)) ?? null),
+      toAdminStoreListItem(
+        store,
+        owners.get(String(store._id)) ?? null,
+        toAdminStoreSubscription(subscriptions.get(String(store._id)) ?? null, now),
+      ),
     );
 
     return {
@@ -177,6 +193,39 @@ export class AdminStoresService {
       wilayas.push(trimmed);
     }
     return wilayas.sort((a, b) => a.localeCompare(b));
+  }
+
+  /**
+   * Batch-load the one current subscription per store (unique `storeId`) for a whole page in a
+   * single query, so the list never fans out into a per-row request.
+   */
+  private async resolveSubscriptions(
+    stores: AdminStoreSource[],
+  ): Promise<Map<string, AdminStoreSubscriptionSource>> {
+    const result = new Map<string, AdminStoreSubscriptionSource>();
+    const objectIds: Types.ObjectId[] = [];
+    const seenIds = new Set<string>();
+    for (const store of stores) {
+      const id = String(store._id ?? '');
+      if (!id || !Types.ObjectId.isValid(id) || seenIds.has(id)) continue;
+      seenIds.add(id);
+      objectIds.push(new Types.ObjectId(id));
+    }
+    if (objectIds.length === 0) return result;
+
+    const docs = (await this.subscriptionModel
+      .find({ storeId: { $in: objectIds } })
+      .select(
+        '_id storeId planId planSnapshot.name status isTrial startDate endDate trialEndsAt',
+      )
+      .lean()
+      .exec()) as unknown as AdminStoreSubscriptionSource[];
+
+    for (const doc of docs) {
+      if (!doc.storeId) continue;
+      result.set(String(doc.storeId), doc);
+    }
+    return result;
   }
 
   /**

@@ -496,7 +496,7 @@ describe('InvitationsService cap lock', () => {
       String(store._id),
       expect.any(Function),
     );
-    const payload = invitationModel.create.mock.calls[0][0];
+    const payload = invitationModel.create.mock.calls[0][0][0];
     expect(payload.email).toBe('employee@example.com');
     expect(invitationModel.create.mock.calls[0][1]).toEqual({ session });
   });

@@ -48,6 +48,6 @@ import { EmailModule } from '../email/email.module';
     // allow, so the rollout leaves every existing route unchanged.
     { provide: APP_GUARD, useClass: PermissionsGuard },
   ],
-  exports: [JwtStrategy, PassportModule],
+  exports: [JwtStrategy, PassportModule, AuthService],
 })
 export class AuthModule {}

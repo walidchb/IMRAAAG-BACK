@@ -72,6 +72,7 @@ describe('AdminStoresService', () => {
   let storeModel: any;
   let userModel: any;
   let storesService: any;
+  let subscriptionModel: any;
   let service: AdminStoresService;
 
   beforeEach(() => {
@@ -82,7 +83,13 @@ describe('AdminStoresService', () => {
     };
     userModel = { find: jest.fn() };
     storesService = { findOne: jest.fn(), update: jest.fn(), setAdminStatus: jest.fn() };
-    service = new AdminStoresService(storeModel, userModel, storesService);
+    subscriptionModel = { find: jest.fn(() => findQuery([])) };
+    service = new AdminStoresService(
+      storeModel,
+      userModel,
+      storesService,
+      subscriptionModel,
+    );
   });
 
   it('applies default pagination and createdAt desc sorting', async () => {
@@ -98,6 +105,7 @@ describe('AdminStoresService', () => {
     expect(pageQuery.limit).toHaveBeenCalledWith(20);
     expect(result).toMatchObject({ total: 1, page: 1, limit: 20, totalPages: 1 });
     expect(result.items).toHaveLength(1);
+    expect(result.items[0].subscription).toBeNull();
   });
 
   it('combines admin/owner status, wilaya and search through $and', async () => {
@@ -162,6 +170,81 @@ describe('AdminStoresService', () => {
           Array.isArray(clause.vendorEmail?.$in) && clause.vendorEmail.$in.includes('owner@x.com'),
       ),
     ).toBe(true);
+  });
+
+  it('batches the current subscription and derives its effective status', async () => {
+    const storeId = new Types.ObjectId(STORE_ID);
+    storeModel.find.mockReturnValue(findQuery([storeDoc()]));
+    storeModel.countDocuments.mockReturnValue(execQuery(1));
+    userModel.find.mockImplementation(() => findQuery([]));
+    subscriptionModel.find.mockReturnValue(
+      findQuery([
+        {
+          _id: '707f1f77bcf86cd799439015',
+          storeId,
+          planId: '807f1f77bcf86cd799439016',
+          planSnapshot: { name: 'Growth' },
+          status: 'active',
+          isTrial: false,
+          startDate: new Date('2026-01-01T00:00:00.000Z'),
+          endDate: new Date('2099-01-01T00:00:00.000Z'),
+          trialEndsAt: null,
+        },
+        {
+          _id: '707f1f77bcf86cd799439017',
+          storeId,
+          planId: null,
+          planSnapshot: { name: 'Expired plan' },
+          status: 'active',
+          isTrial: false,
+          startDate: new Date('2020-01-01T00:00:00.000Z'),
+          endDate: new Date('2021-01-01T00:00:00.000Z'),
+          trialEndsAt: null,
+        },
+      ]),
+    );
+
+    const result = await service.list({} as any);
+
+    expect(subscriptionModel.find).toHaveBeenCalledWith({ storeId: { $in: [storeId] } });
+    // One row per store (unique storeId); the freshest doc wins the map key.
+    expect(result.items[0].subscription).toMatchObject({
+      planName: 'Expired plan',
+      effectiveStatus: 'expired',
+      inTrial: false,
+      daysRemaining: 0,
+    });
+  });
+
+  it('marks an open trial window as trialing in the list summary', async () => {
+    const storeId = new Types.ObjectId(STORE_ID);
+    storeModel.find.mockReturnValue(findQuery([storeDoc()]));
+    storeModel.countDocuments.mockReturnValue(execQuery(1));
+    userModel.find.mockImplementation(() => findQuery([]));
+    subscriptionModel.find.mockReturnValue(
+      findQuery([
+        {
+          _id: '707f1f77bcf86cd799439018',
+          storeId,
+          planId: null,
+          planSnapshot: { name: 'Starter' },
+          status: 'active',
+          isTrial: false,
+          startDate: new Date('2026-01-01T00:00:00.000Z'),
+          endDate: new Date('2099-01-01T00:00:00.000Z'),
+          trialEndsAt: new Date('2099-01-01T00:00:00.000Z'),
+        },
+      ]),
+    );
+
+    const result = await service.list({} as any);
+
+    expect(result.items[0].subscription).toMatchObject({
+      planName: 'Starter',
+      effectiveStatus: 'trialing',
+      inTrial: true,
+    });
+    expect(result.items[0].subscription?.trialDaysRemaining).toBeGreaterThan(0);
   });
 
   it('resolves owners for ObjectId and BSON-string vendorId and keeps unlinked rows', async () => {

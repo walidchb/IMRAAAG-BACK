@@ -342,21 +342,19 @@ export class InvitationsService {
       await this.assertTeamSeatAcceptable(storeId, session);
 
       try {
-        const memberCreate = this.memberModel.create as unknown as (
-          doc: Record<string, unknown>,
-          options?: Record<string, unknown>,
-        ) => Promise<unknown>;
-        await memberCreate(
-          {
-            storeId: new Types.ObjectId(storeId),
-            userId: userObjectId,
-            role: claimed.invitation.role,
-            status: StoreMemberStatus.ACTIVE,
-            invitedBy: claimed.invitation.invitedBy,
-            joinedAt: new Date(),
-          },
-          session ? { session } : undefined,
-        );
+        const doc = {
+          storeId: new Types.ObjectId(storeId),
+          userId: userObjectId,
+          role: claimed.invitation.role,
+          status: StoreMemberStatus.ACTIVE,
+          invitedBy: claimed.invitation.invitedBy,
+          joinedAt: new Date(),
+        };
+        if (session) {
+          await this.memberModel.create([doc], { session });
+        } else {
+          await this.memberModel.create(doc);
+        }
       } catch (err: any) {
         if (err?.code === 11000) {
           await this.revertClaim(claimed);
@@ -559,25 +557,22 @@ export class InvitationsService {
     }
 
     try {
-      const create = this.invitationModel.create as unknown as (
-        doc: Record<string, unknown>,
-        options?: Record<string, unknown>,
-      ) => Promise<StoreInvitationDocument>;
-      const created = await create(
-        {
-          storeId: store._id,
-          email,
-          role,
-          tokenHash,
-          status: StoreInvitationStatus.PENDING,
-          invitedBy: this.toObjectId(actor.id),
-          expiresAt,
-          lastSentAt: new Date(),
-          sendCount: 1,
-        },
-        session ? { session } : undefined,
-      );
-      return { rawToken, expiresAt, invitation: created };
+      const doc = {
+        storeId: store._id,
+        email,
+        role,
+        tokenHash,
+        status: StoreInvitationStatus.PENDING,
+        invitedBy: this.toObjectId(actor.id),
+        expiresAt,
+        lastSentAt: new Date(),
+        sendCount: 1,
+      };
+      const created = session
+        ? await this.invitationModel.create([doc], { session })
+        : await this.invitationModel.create(doc);
+      const invitation = Array.isArray(created) ? created[0] : created;
+      return { rawToken, expiresAt, invitation };
     } catch (err: any) {
       if (err?.code === 11000) {
         // Concurrent create for the same (store, email): rotate the winner's row instead of

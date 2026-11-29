@@ -4,6 +4,11 @@ import {
   StoreStatus,
 } from '../../../stores/schemas/store-status.enum';
 import { evaluateStoreAvailability } from '../../../stores/store-availability';
+import {
+  SubscriptionStatus,
+  daysRemainingUntil,
+  resolveEffectiveSubscriptionStatus,
+} from '../../../../common/constants/subscription.const';
 
 export interface AdminStoreOwnerDto {
   id: string;
@@ -14,6 +19,22 @@ export interface AdminStoreOwnerDto {
   isActive: boolean;
   createdAt: Date | null;
   lastLogin: Date | null;
+}
+
+/** Whitelisted summary of a store's current subscription (no billing/secret fields). */
+export interface AdminStoreSubscriptionDto {
+  id: string;
+  planId: string | null;
+  planName: string;
+  status: SubscriptionStatus;
+  effectiveStatus: SubscriptionStatus;
+  isTrial: boolean;
+  inTrial: boolean;
+  startDate: Date | null;
+  endDate: Date | null;
+  trialEndsAt: Date | null;
+  daysRemaining: number | null;
+  trialDaysRemaining: number | null;
 }
 
 export interface AdminStoreListItemDto {
@@ -30,6 +51,8 @@ export interface AdminStoreListItemDto {
   wilaya: string | null;
   commune: string | null;
   owner: AdminStoreOwnerDto | null;
+  /** The store's current subscription summary, or `null` when none is assigned. */
+  subscription: AdminStoreSubscriptionDto | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -80,6 +103,19 @@ export interface AdminStoreOwnerSource {
   isActive?: boolean;
   createdAt?: Date | null;
   lastLogin?: Date | null;
+}
+
+/** A lean `subscriptions` document; only the summary fields are read. */
+export interface AdminStoreSubscriptionSource {
+  _id?: unknown;
+  storeId?: unknown;
+  planId?: unknown;
+  planSnapshot?: { name?: string } | null;
+  status?: string;
+  isTrial?: boolean;
+  startDate?: Date | null;
+  endDate?: Date | null;
+  trialEndsAt?: Date | null;
 }
 
 /** A lean `stores` document. `vendorId`, `barcodeSeq` etc. are deliberately not mapped. */
@@ -154,6 +190,7 @@ function statusFields(store: AdminStoreSource) {
 export function toAdminStoreListItem(
   store: AdminStoreSource,
   owner: AdminStoreOwnerDto | null,
+  subscription: AdminStoreSubscriptionDto | null = null,
 ): AdminStoreListItemDto {
   return {
     id: String(store._id ?? store.id ?? ''),
@@ -165,8 +202,48 @@ export function toAdminStoreListItem(
     wilaya: text(store.wilaya),
     commune: text(store.commune),
     owner,
+    subscription,
     createdAt: store.createdAt ?? new Date(0),
     updatedAt: store.updatedAt ?? store.createdAt ?? new Date(0),
+  };
+}
+
+/**
+ * Map a lean subscription doc into the list summary. The effective status is derived from
+ * dates exactly like the subscriptions screens, so the table can never show a stale `active`.
+ */
+export function toAdminStoreSubscription(
+  subscription: AdminStoreSubscriptionSource | null | undefined,
+  now: Date = new Date(),
+): AdminStoreSubscriptionDto | null {
+  if (!subscription) return null;
+  const status = subscription.status as SubscriptionStatus;
+  const effectiveStatus = resolveEffectiveSubscriptionStatus(
+    {
+      status,
+      isTrial: subscription.isTrial,
+      endDate: subscription.endDate ?? null,
+      trialEndsAt: subscription.trialEndsAt ?? null,
+    },
+    now,
+  );
+  const inTrial = effectiveStatus === SubscriptionStatus.TRIALING;
+  const endDate = subscription.endDate ?? null;
+  return {
+    id: String(subscription._id ?? ''),
+    planId: subscription.planId ? String(subscription.planId) : null,
+    planName: subscription.planSnapshot?.name ?? '',
+    status,
+    effectiveStatus,
+    isTrial: Boolean(subscription.isTrial),
+    inTrial,
+    startDate: subscription.startDate ?? null,
+    endDate,
+    trialEndsAt: subscription.trialEndsAt ?? null,
+    daysRemaining: daysRemainingUntil(endDate, now),
+    trialDaysRemaining: inTrial
+      ? daysRemainingUntil(subscription.trialEndsAt ?? null, now)
+      : null,
   };
 }
 
