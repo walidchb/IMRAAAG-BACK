@@ -130,6 +130,124 @@ export class DeliveryService {
     return storeId ? { $or: [{ storeId }, { vendorEmail }] } : { vendorEmail };
   }
 
+  /**
+   * Read-only routing snapshot for the orders list (Orders Page Performance, Phase 1).
+   *
+   * Returns only what the list needs — each company's `status`/`isDefault` and the wilaya
+   * attributions. Credentials are deliberately never selected, so the list cannot leak a secret.
+   */
+  async getOrderListRouting(vendorEmail?: string | null): Promise<{
+    companies: Record<string, { status: 'enabled' | 'disabled'; isDefault: boolean }>;
+    attributions: Record<string, string>;
+  } | null> {
+    if (!vendorEmail) return null;
+    const storeFilter = await this.storeFilter(vendorEmail);
+    const [config, attribution] = await Promise.all([
+      this.configModel.findOne(storeFilter, { companies: 1 }).lean().exec(),
+      this.attributionModel.findOne(storeFilter, { attributions: 1 }).lean().exec(),
+    ]);
+
+    const companies: Record<string, { status: 'enabled' | 'disabled'; isDefault: boolean }> = {};
+    for (const [id, company] of Object.entries(config?.companies || {})) {
+      companies[id] = {
+        status: company?.status === 'enabled' ? 'enabled' : 'disabled',
+        isDefault: company?.isDefault === true,
+      };
+    }
+
+    const raw = attribution?.attributions as unknown;
+    const attributions: Record<string, string> =
+      raw instanceof Map
+        ? Object.fromEntries(raw.entries())
+        : (raw as Record<string, string>) || {};
+
+    return { companies, attributions };
+  }
+
+  /**
+   * Resolves the communes needed by a page of orders in one bounded query.
+   *
+   * `customer.commune` may be an ObjectId string, a legacy post code or a name, so each distinct
+   * `(wilaya, commune)` pair becomes an `$or` branch scoped to that wilaya. The result set is
+   * capped by the page size, never the full registry.
+   */
+  async getOrderListCommunes(
+    pairs: Array<{ wilaya?: string | null; commune?: string | null }>,
+  ): Promise<Array<{
+    _id: unknown;
+    wilaya_code: string;
+    post_code: string;
+    name: string;
+    ar_name?: string | null;
+    dhd_uuid?: string | null;
+    noestexpress_uuid?: string | null;
+  }>> {
+    const branches = new Map<string, Record<string, unknown>>();
+    for (const pair of pairs) {
+      const wilaya = pair.wilaya ? String(pair.wilaya) : '';
+      const commune = pair.commune ? String(pair.commune) : '';
+      if (!wilaya || !commune) continue;
+      const key = `${wilaya}\u0000${commune}`;
+      if (branches.has(key)) continue;
+      const matches: Record<string, unknown>[] = [
+        { post_code: commune },
+        { name: commune },
+      ];
+      if (Types.ObjectId.isValid(commune) && commune.length === 24) {
+        matches.unshift({ _id: new Types.ObjectId(commune) });
+      }
+      branches.set(key, { wilaya_code: wilaya, $or: matches });
+    }
+    if (branches.size === 0) return [];
+
+    return this.communeModel
+      .find(
+        { $or: [...branches.values()] },
+        {
+          wilaya_code: 1,
+          post_code: 1,
+          name: 1,
+          ar_name: 1,
+          dhd_uuid: 1,
+          noestexpress_uuid: 1,
+        },
+      )
+      .lean()
+      .exec() as unknown as Promise<
+      Array<{
+        _id: unknown;
+        wilaya_code: string;
+        post_code: string;
+        name: string;
+        ar_name?: string | null;
+        dhd_uuid?: string | null;
+        noestexpress_uuid?: string | null;
+      }>
+    >;
+  }
+
+  /** The 58 wilayas, for localised display names. Small and globally cacheable. */
+  async getOrderListWilayas(): Promise<
+    Array<{ code: string; name: string; ar_name?: string | null }>
+  > {
+    return this.wilayaModel
+      .find({}, { code: 1, name: 1, ar_name: 1 })
+      .lean()
+      .exec() as unknown as Promise<
+      Array<{ code: string; name: string; ar_name?: string | null }>
+    >;
+  }
+
+  /** Carrier slug → display name, for the delivery-company column. */
+  async getOrderListCompanyNames(): Promise<Record<string, string>> {
+    const companies = await this.deliveryCompaniesService.getAll();
+    const names: Record<string, string> = {};
+    for (const company of companies) {
+      names[company.slug] = company.displayName || company.name || company.slug;
+    }
+    return names;
+  }
+
   async resolveCompanyForWilaya(vendorEmail: string, wilayaCode: string): Promise<string | null> {
     const storeFilter = await this.storeFilter(vendorEmail);
     const [attribution, config] = await Promise.all([this.attributionModel.findOne(storeFilter).lean().exec(), this.configModel.findOne(storeFilter).lean().exec()]);

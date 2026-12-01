@@ -35,6 +35,11 @@ import { OrderStatusesService } from './order-statuses.service';
 import { BulkOrderResult } from '../delivery/delivery-companies/interfaces/delivery-company-handler.interface';
 import { normalizeDhdCommuneSelection } from '../delivery/delivery-companies/dhd-commune';
 import { normalizeNoestCommuneSelection } from '../delivery/delivery-companies/noest-commune';
+import {
+  buildOrderEnrichments,
+  OrderEnrichmentCommune,
+  OrderEnrichmentProductName,
+} from './order-list-enrichment';
 import { ORDER_STATUS_VALUES, ORDER_STATUS_TRANSITIONS, ARCHIVABLE_ORDER_STATUSES, OrderStatus } from '../../common/constants/order-statuses.const';
 import { DELIVERY_STATUS_CONFLICT_CODES } from '../../common/constants/delivery-status.const';
 import { OrderSource } from '../../common/constants/order-sources.const';
@@ -2027,6 +2032,110 @@ export class OrdersService {
     };
   }
 
+  /**
+   * The orders-list enrichment switch (Orders Page Performance, Phase 0/1).
+   *
+   * Additive and read-only; on by default and switchable off with `ORDERS_LIST_ENRICHMENT=false`
+   * so a deployment can return the pre-Phase-1 payload verbatim.
+   */
+  private isOrderListEnrichmentEnabled(): boolean {
+    return process.env.ORDERS_LIST_ENRICHMENT !== 'false';
+  }
+
+  /**
+   * Which store's routing configuration the enrichment should read.
+   *
+   * A vendor's session always owns its store. An admin only gets a routing snapshot when the
+   * request names a `vendorEmail`; otherwise it degrades to the order's explicit carrier id so
+   * the list never reads (or crosses into) another tenant's configuration.
+   */
+  private async resolveOrderListEnrichmentEmail(
+    user?: RequestUser,
+    vendorEmail?: string,
+  ): Promise<string | null> {
+    if (vendorEmail) return vendorEmail;
+    if (user && user.role === Role.VENDOR) {
+      const store = user.id
+        ? await this.storesService.findByMemberId(user.id).catch(() => null)
+        : null;
+      return store?.vendorEmail ?? user.email ?? null;
+    }
+    return null;
+  }
+
+  /**
+   * Attaches the read-time `enrichment` block to a page of orders.
+   *
+   * Every external read is one bounded query for the page (config/attributions, communes, the
+   * wilaya list, the carrier catalogue and the page's distinct products) — never per row.
+   */
+  private async enrichOrderRows(
+    orders: Order[],
+    routingEmail: string | null,
+  ): Promise<Record<string, unknown>[]> {
+    const plain = orders.map((order) => {
+      const doc = order as unknown as { toObject?: () => Record<string, unknown> };
+      return typeof doc.toObject === 'function' ? doc.toObject() : (order as unknown as Record<string, unknown>);
+    });
+
+    const pairs: Array<{ wilaya?: string | null; commune?: string | null }> = [];
+    const productIds = new Set<string>();
+    for (const order of plain as any[]) {
+      pairs.push({ wilaya: order.customer?.wilaya, commune: order.customer?.commune });
+      for (const item of order.items || []) {
+        if (item?.productId && Types.ObjectId.isValid(item.productId)) {
+          productIds.add(String(item.productId));
+        }
+      }
+    }
+
+    const [routing, communes, wilayas, companyNames, products] = await Promise.all([
+      this.deliveryService.getOrderListRouting(routingEmail),
+      this.deliveryService.getOrderListCommunes(pairs),
+      this.deliveryService.getOrderListWilayas(),
+      this.deliveryService.getOrderListCompanyNames(),
+      productIds.size > 0
+        ? this.productModel
+            .find(
+              { _id: { $in: [...productIds] } },
+              { nameEn: 1, nameFr: 1, nameAr: 1 },
+            )
+            .lean()
+            .exec()
+        : Promise.resolve([] as any[]),
+    ]);
+
+    const communesByWilaya = new Map<string, OrderEnrichmentCommune[]>();
+    for (const commune of communes) {
+      const key = String(commune.wilaya_code);
+      const list = communesByWilaya.get(key) || [];
+      list.push({ ...commune, _id: String(commune._id) });
+      communesByWilaya.set(key, list);
+    }
+
+    const productNames: Record<string, OrderEnrichmentProductName> = {};
+    for (const product of products as any[]) {
+      productNames[String(product._id)] = {
+        en: product.nameEn,
+        fr: product.nameFr || product.nameEn,
+        ar: product.nameAr || product.nameEn,
+      };
+    }
+
+    const enrichments = buildOrderEnrichments(plain as any[], {
+      routing,
+      communesByWilaya,
+      wilayas,
+      companyNames,
+      productNames,
+    });
+
+    return (plain as any[]).map((order, index) => ({
+      ...order,
+      enrichment: enrichments[index],
+    }));
+  }
+
   async findAll(query: Record<string, string>, user?: RequestUser): Promise<PaginatedOrdersResult> {
     const filter: Record<string, any> = {};
     const orConditions: Record<string, any>[] = [];
@@ -2216,8 +2325,22 @@ export class OrdersService {
     }
     statusCounts.All = allTotal;
 
+    // Read-time enrichment (Phase 1). Purely additive and page-bounded; if any read fails the
+    // rows are returned exactly as before so the list can still render via its fallback path.
+    let enrichedData: any[] = data as unknown as any[];
+    if (data.length > 0 && this.isOrderListEnrichmentEnabled()) {
+      try {
+        const routingEmail = await this.resolveOrderListEnrichmentEmail(user, query.vendorEmail);
+        enrichedData = await this.enrichOrderRows(data, routingEmail);
+      } catch (err) {
+        this.logger.warn(
+          `[orders] list enrichment skipped: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+
     return {
-      data,
+      data: enrichedData as unknown as Order[],
       total,
       page,
       limit,
