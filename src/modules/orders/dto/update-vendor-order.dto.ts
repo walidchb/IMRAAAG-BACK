@@ -56,4 +56,16 @@ export class UpdateVendorOrderDto extends UpdateOrderDto {
 
   @Allow()
   deliveryStatus?: string;
+
+  /**
+   * Promo-code evidence echoed back by the dashboard (it renders the stored order verbatim).
+   * Server-owned and immutable: the update whitelist in `OrdersService` never reads these, so
+   * accepting them here only keeps a promo order's edit from failing `forbidNonWhitelisted`.
+   * `promo`/`discount` are deliberately NOT in `ORDERS_UPDATEABLE_FIELDS`.
+   */
+  @Allow()
+  promo?: unknown;
+
+  @Allow()
+  discount?: number;
 }

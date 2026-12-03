@@ -3,16 +3,18 @@ import { Types } from 'mongoose';
 import { OrdersController } from './orders.controller';
 import { OrdersService, RequestUser } from './orders.service';
 import { UpdateVendorOrderDto } from './dto/update-vendor-order.dto';
+import { StoreSubscriptionGuard } from '../subscriptions/guards/store-subscription.guard';
 
 /**
  * Vendor order-update contract.
  *
  * The dashboard echoes the whole order back on edit, so `UpdateVendorOrderDto` whitelists the
  * immutable, server-owned fields (`storeId`, `id`, `orderNo`, `_id`, `deliveryParcelId`,
- * `deliveryError`, `updatedAt`, `source`) purely so validation does not 400 on them. The
- * controller must strip every one before delegating — otherwise a client could relabel an
- * order's channel (`source`) or re-point its store. This pins that strip (a regression here
- * previously surfaced as `property source should not exist` on every edit).
+ * `deliveryError`, `updatedAt`, `source`, `promo`, `discount`) purely so validation does not 400
+ * on them. The controller must strip every one before delegating — otherwise a client could
+ * relabel an order's channel (`source`), re-point its store, or rewrite its frozen promo evidence.
+ * This pins that strip (a regression here previously surfaced as `property source should not
+ * exist`, and later as `property discount should not exist`, on every edit).
  */
 describe('OrdersController — updateVendor strips server-owned fields', () => {
   let controller: OrdersController;
@@ -31,7 +33,10 @@ describe('OrdersController — updateVendor strips server-owned fields', () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [OrdersController],
       providers: [{ provide: OrdersService, useValue: ordersService }],
-    }).compile();
+    })
+      .overrideGuard(StoreSubscriptionGuard)
+      .useValue({ canActivate: () => true })
+      .compile();
 
     controller = module.get(OrdersController);
   });
@@ -51,6 +56,9 @@ describe('OrdersController — updateVendor strips server-owned fields', () => {
       dispatchedBy: 'owner@shop.test',
       cancelledBy: 'owner@shop.test',
       history: [{ status: 'placed', date: '2026-10-15T00:00:00.000Z', user: 'owner@shop.test' }],
+      // Promo-code evidence echoed by the dashboard: accepted for validation, never writable.
+      promo: { code: 'WELCOME10', discountAmount: 500 },
+      discount: 500,
       status: 'confirmed',
       expectedUpdatedAt: '2026-10-15T00:00:00.000Z',
     } as any;
@@ -65,7 +73,7 @@ describe('OrdersController — updateVendor strips server-owned fields', () => {
     // Every server-owned field is gone…
     for (const key of [
       'source', 'storeId', 'id', 'orderNo', '_id', 'deliveryParcelId', 'deliveryError', 'updatedAt',
-      'createdBy', 'confirmedBy', 'dispatchedBy', 'cancelledBy', 'history',
+      'createdBy', 'confirmedBy', 'dispatchedBy', 'cancelledBy', 'history', 'promo', 'discount',
     ]) {
       expect(cleanDto).not.toHaveProperty(key);
     }

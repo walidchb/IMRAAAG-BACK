@@ -110,6 +110,10 @@ export class OrdersController {
       archivedBy: _archivedBy,
       deliveryStatus: _deliveryStatus,
       vendorEmail: _vendorEmail,
+      // Promo-code evidence is a frozen server-owned snapshot (never writable): accept it so a
+      // verbatim echo does not 400, then drop it before the service sees it.
+      promo: _promo,
+      discount: _discount,
       ...cleanDto
     } = dto;
     return this.ordersService.update(id, cleanDto as UpdateOrderDto, req.user);
