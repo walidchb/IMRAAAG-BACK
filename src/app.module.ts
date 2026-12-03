@@ -16,6 +16,7 @@ import { OrdersModule } from './modules/orders/orders.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { CategoriesModule } from './modules/categories/categories.module';
+import { PromoCodesModule } from './modules/promo-codes/promo-codes.module';
 import { UploadModule } from './modules/upload/upload.module';
 import { DeliveryModule } from './modules/delivery/delivery.module';
 import { DeliveryStatusModule } from './modules/delivery/delivery-status/delivery-status.module';
@@ -63,6 +64,7 @@ import { PublicPlansModule } from './modules/subscriptions/public-plans.module';
     OrdersModule,
     AuditModule,
     CategoriesModule,
+    PromoCodesModule,
     UploadModule,
     DeliveryModule,
     DeliveryStatusModule,

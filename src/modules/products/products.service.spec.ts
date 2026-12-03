@@ -445,6 +445,7 @@ describe('ProductsService', () => {
               variantPrices: [
                 { priceOverride: 800, compareAtPrice: 1200 },
                 { priceOverride: null, compareAtPrice: 900 },
+                { priceOverride: 1500, compareAtPrice: null },
               ],
             },
           ],

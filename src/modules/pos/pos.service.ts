@@ -10,6 +10,7 @@ import { ProductOptionValue } from '../inventory/schemas/product-option-value.sc
 import { VariantOptionValue } from '../inventory/schemas/variant-option-value.schema';
 import { Product } from '../products/schemas/product.schema';
 import { NOT_ARCHIVED_PRODUCT_FILTER } from '../../common/constants/product.const';
+import { resolveUnitPrice } from '../../common/pricing/promo';
 import {
   buildVariantLabel,
   LabelOption,
@@ -290,6 +291,7 @@ export class PosService {
       valuesByVariant.set(key, list);
     }
 
+    const now = new Date();
     const variantsByProduct = new Map<string, PosVariant[]>();
     for (const v of variants) {
       if (!productById.has(String(v.productId))) continue;
@@ -306,7 +308,7 @@ export class PosService {
         ),
         sku: v.sku ?? null,
         barcode: v.barcode ?? null,
-        price: v.priceOverride ?? product.price ?? 0,
+        price: resolveUnitPrice(product, v, now).price,
         available: Math.max(0, onHand - reserved),
         optionValueIds: valuesByVariant.get(String(v._id)) ?? [],
       };

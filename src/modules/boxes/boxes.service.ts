@@ -3,6 +3,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { AppException } from '../../common/errors/app-exception';
 import { AppErrorCode } from '../../common/errors/error-codes.enum';
+import { resolveUnitPrice } from '../../common/pricing/promo';
 import { Box, BoxDocument } from './schemas/box.schema';
 import { Product, ProductDocument } from '../products/schemas/product.schema';
 import { Order, OrderDocument } from '../orders/schemas/order.schema';
@@ -1296,7 +1297,7 @@ export class BoxesService {
       ? await this.productModel
           .find({ _id: { $in: productIds } })
           .select(
-            'nameEn nameAr nameFr slug image images price originalPrice published isArchived storeId',
+            'nameEn nameAr nameFr slug image images price originalPrice promoStartsAt promoEndsAt published isArchived storeId',
           )
           .lean()
           .exec()
@@ -1310,6 +1311,8 @@ export class BoxesService {
       this.reservationsService.getAvailabilityForVariants(allVariantIds),
     ]);
 
+    // One clock for the whole resolution so every component price agrees at a boundary.
+    const now = new Date();
     const resolvedProducts: ResolvedProduct[] = [];
     const eligibility = new Map<string, BoxPricingEligibilityEntry>();
     const units: BoxUnitAvailability[] = [];
@@ -1455,9 +1458,26 @@ export class BoxesService {
 
         const isActive = snap.isActive === true;
         const isDeleted = snap.isDeleted === true;
-        const unitPrice = snap.priceOverride ?? product.price ?? 0;
+        // Reference/savings follow the live effective unit price; the Box's own fixed price
+        // is stored separately and is not touched here.
+        const resolvedPrice = resolveUnitPrice(
+          {
+            price: product.price ?? 0,
+            originalPrice: product.originalPrice ?? 0,
+            promoStartsAt: product.promoStartsAt,
+            promoEndsAt: product.promoEndsAt,
+          },
+          {
+            priceOverride: snap.priceOverride ?? null,
+            compareAtPrice: snap.compareAtPrice ?? null,
+            promoStartsAt: snap.promoStartsAt,
+            promoEndsAt: snap.promoEndsAt,
+          },
+          now,
+        );
+        const unitPrice = resolvedPrice.price;
         const compareAtPrice =
-          snap.compareAtPrice ?? product.originalPrice ?? null;
+          resolvedPrice.compareAtPrice ?? product.originalPrice ?? null;
         const available = availability.get(variantId) ?? 0;
 
         resolvedProduct.variants.push({
@@ -1604,7 +1624,7 @@ export class BoxesService {
     const products = productIds.length
       ? await this.productModel
           .find({ _id: { $in: productIds } })
-          .select('price originalPrice')
+          .select('price originalPrice promoStartsAt promoEndsAt')
           .lean()
           .exec()
       : [];
@@ -1618,6 +1638,7 @@ export class BoxesService {
 
   private unitsForBox(doc: any, composition: BoxComposition): BoxUnitAvailability[] {
     const units: BoxUnitAvailability[] = [];
+    const now = new Date();
     for (const item of doc.eligibleItems ?? []) {
       for (const variantId of item.variantIds ?? []) {
         const id = String(variantId);
@@ -1626,7 +1647,23 @@ export class BoxesService {
           ? composition.productById.get(String(snap.productId))
           : undefined;
         units.push({
-          unitPrice: snap?.priceOverride ?? product?.price ?? 0,
+          unitPrice: resolveUnitPrice(
+            {
+              price: product?.price ?? 0,
+              originalPrice: product?.originalPrice ?? 0,
+              promoStartsAt: product?.promoStartsAt,
+              promoEndsAt: product?.promoEndsAt,
+            },
+            snap
+              ? {
+                  priceOverride: snap.priceOverride ?? null,
+                  compareAtPrice: snap.compareAtPrice ?? null,
+                  promoStartsAt: snap.promoStartsAt,
+                  promoEndsAt: snap.promoEndsAt,
+                }
+              : null,
+            now,
+          ).price,
           available: composition.availability.get(id) ?? 0,
         });
       }

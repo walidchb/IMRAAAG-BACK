@@ -40,6 +40,17 @@ export class ProductVariant {
   @Prop({ type: Number, default: null })
   compareAtPrice?: number | null;
 
+  /**
+   * Optional promo period for `priceOverride`. Both null = permanent promo. A window requires a
+   * variant-level `priceOverride` (an inherited price has no promotion of its own). Half-open
+   * `[promoStartsAt, promoEndsAt)`; resolved server-side (`common/pricing/promo.ts`).
+   */
+  @Prop({ type: Date, default: null })
+  promoStartsAt?: Date | null;
+
+  @Prop({ type: Date, default: null })
+  promoEndsAt?: Date | null;
+
   @Prop({ type: Boolean, default: true })
   isActive: boolean;
 

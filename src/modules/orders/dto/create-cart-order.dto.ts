@@ -107,6 +107,12 @@ export class CartValidationDto {
   @ValidateNested({ each: true })
   @Type(() => CartBundleItemDto)
   bundles?: CartBundleItemDto[];
+
+  @ApiPropertyOptional({ description: 'Order-level promo code (online checkout only)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  promoCode?: string;
 }
 
 export class CartCustomerDto {
@@ -140,7 +146,7 @@ export class CartCustomerDto {
   @MaxLength(40)
   commune: string;
 
-  @ApiPropertyOptional({ description: 'Delivery address (required for home delivery)' })
+  @ApiPropertyOptional({ description: 'Delivery address (optional for home delivery)' })
   @IsOptional()
   @IsString()
   @MaxLength(300)
@@ -206,4 +212,10 @@ export class CreateCartOrderDto {
   @IsOptional()
   @IsIn(['COD'])
   paymentMethod?: 'COD';
+
+  @ApiPropertyOptional({ description: 'Order-level promo code (online checkout only)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  promoCode?: string;
 }

@@ -16,6 +16,7 @@ import { ReservationsService } from '../inventory/services/reservations.service'
 import { VariantsService } from '../inventory/services/variants.service';
 import { BoxesService } from '../boxes/boxes.service';
 import { SubscriptionAccessService } from '../subscriptions/subscription-access.service';
+import { PromoCodesService } from '../promo-codes/promo-codes.service';
 import { AppErrorCode } from '../../common/errors/error-codes.enum';
 import { AppException } from '../../common/errors/app-exception';
 import { StatusConfig } from '../../common/constants/order-statuses.const';
@@ -60,6 +61,7 @@ describe('OrdersService — cart checkout', () => {
   let reservations: any;
   let boxesService: any;
   let subscriptionAccess: any;
+  let promoCodesService: any;
 
   const snapshot = (over: Record<string, any> = {}) => ({
     variantId: VARIANT_ID.toString(),
@@ -141,6 +143,12 @@ describe('OrdersService — cart checkout', () => {
       reserveOrderSlot: jest.fn().mockResolvedValue(false),
       releaseOrderSlot: jest.fn().mockResolvedValue(undefined),
     };
+    promoCodesService = {
+      preview: jest.fn(),
+      resolveForOrder: jest.fn(),
+      claimUsage: jest.fn().mockResolvedValue(undefined),
+      releaseUsage: jest.fn().mockResolvedValue(undefined),
+    };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -183,6 +191,7 @@ describe('OrdersService — cart checkout', () => {
         { provide: VariantsService, useValue: variantsService },
         { provide: BoxesService, useValue: boxesService },
         { provide: SubscriptionAccessService, useValue: subscriptionAccess },
+        { provide: PromoCodesService, useValue: promoCodesService },
         { provide: AuditService, useValue: { record: jest.fn().mockResolvedValue(undefined) } },
       ],
     }).compile();
@@ -340,11 +349,14 @@ describe('OrdersService — cart checkout', () => {
     expect(orderModel).not.toHaveBeenCalled();
   });
 
-  it('requires an address for home delivery', async () => {
-    await expect(
-      service.createCartOrder(buildDto({ customer: { ...customer, address: '' } })),
-    ).rejects.toMatchObject({ errorCode: AppErrorCode.VALIDATION_REQUIRED });
-    expect(orderModel).not.toHaveBeenCalled();
+  it('allows an empty address for home delivery', async () => {
+    const order: any = await service.createCartOrder(
+      buildDto({ customer: { ...customer, address: '' } }),
+    );
+
+    expect(order.shippingMethod).toBe('home');
+    expect(order.customer.address).toBe('');
+    expect(orderModel).toHaveBeenCalled();
   });
 
   describe('Box lines', () => {
@@ -511,6 +523,145 @@ describe('OrdersService — cart checkout', () => {
       expect(quote.bundleLines![0].lineTotal).toBe(3500);
       expect(quote.subtotal).toBe(3500);
       expect(quote.hasBlockingIssues).toBe(false);
+    });
+  });
+
+  describe('promo codes', () => {
+    const promoSnapshot = (over: Record<string, any> = {}) => ({
+      promoCodeId: new Types.ObjectId(),
+      code: 'SAVE10',
+      discountType: 'percentage',
+      discountValue: 10,
+      maxDiscountAmount: null,
+      appliesTo: 'all',
+      productIds: [],
+      eligibleSubtotal: 200,
+      discountAmount: 20,
+      usageState: 'consumed',
+      appliedAt: new Date(),
+      releasedAt: null,
+      ...over,
+    });
+
+    it('quote previews an applied code without changing the cart', async () => {
+      promoCodesService.preview.mockResolvedValue({
+        applied: true,
+        code: 'SAVE10',
+        discountType: 'percentage',
+        discountValue: 10,
+        maxDiscountAmount: null,
+        eligibleSubtotal: 200,
+        discount: 20,
+      });
+
+      const quote = await service.validateCart(
+        buildDto({ items: [{ variantId: VARIANT_ID.toString(), quantity: 2 }], promoCode: 'save10' }),
+      );
+
+      expect(quote.subtotal).toBe(200);
+      expect(quote.discount).toBe(20);
+      expect(quote.discountedSubtotal).toBe(180);
+      expect(quote.promo).toMatchObject({ applied: true, code: 'SAVE10' });
+      expect(promoCodesService.preview).toHaveBeenCalledWith(
+        expect.objectContaining({
+          code: 'save10',
+          lines: [{ productId: PRODUCT_ID.toString(), lineTotal: 200 }],
+        }),
+      );
+    });
+
+    it('quote reports an invalid code non-throwing with no discount', async () => {
+      promoCodesService.preview.mockResolvedValue({
+        applied: false,
+        code: 'NOPE',
+        eligibleSubtotal: 0,
+        discount: 0,
+        errorCode: AppErrorCode.PROMO_CODE_EXPIRED,
+      });
+
+      const quote = await service.validateCart(
+        buildDto({ items: [{ variantId: VARIANT_ID.toString(), quantity: 2 }], promoCode: 'NOPE' }),
+      );
+
+      expect(quote.discount).toBe(0);
+      expect(quote.discountedSubtotal).toBe(200);
+      expect(quote.promo).toMatchObject({ applied: false, errorCode: AppErrorCode.PROMO_CODE_EXPIRED });
+    });
+
+    it('createCartOrder applies the code, persists the snapshot and claims one use', async () => {
+      const snapshot = promoSnapshot();
+      promoCodesService.resolveForOrder.mockResolvedValue({
+        applied: true,
+        code: 'SAVE10',
+        discountType: 'percentage',
+        discountValue: 10,
+        maxDiscountAmount: null,
+        eligibleSubtotal: 200,
+        discount: 20,
+        snapshot,
+      });
+
+      const order: any = await service.createCartOrder(
+        buildDto({ items: [{ variantId: VARIANT_ID.toString(), quantity: 2 }], promoCode: 'SAVE10' }),
+      );
+
+      expect(order.total).toBe(200 + 600 - 20);
+      expect(order.discount).toBe(20);
+      expect(order.promo).toBe(snapshot);
+      expect(promoCodesService.claimUsage).toHaveBeenCalledWith(snapshot.promoCodeId, expect.any(Date));
+      expect(promoCodesService.resolveForOrder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          lines: [{ productId: PRODUCT_ID.toString(), lineTotal: 200 }],
+          bundles: [],
+        }),
+      );
+    });
+
+    it('an invalid code refuses the order before any write or claim', async () => {
+      promoCodesService.resolveForOrder.mockRejectedValue(
+        new AppException(AppErrorCode.PROMO_CODE_EXPIRED, { code: 'SAVE10' }),
+      );
+
+      await expect(
+        service.createCartOrder(
+          buildDto({ items: [{ variantId: VARIANT_ID.toString(), quantity: 2 }], promoCode: 'SAVE10' }),
+        ),
+      ).rejects.toMatchObject({ errorCode: AppErrorCode.PROMO_CODE_EXPIRED });
+      expect(orderModel).not.toHaveBeenCalled();
+      expect(promoCodesService.claimUsage).not.toHaveBeenCalled();
+    });
+
+    it('a lost usage claim writes no order', async () => {
+      promoCodesService.resolveForOrder.mockResolvedValue({
+        applied: true,
+        code: 'SAVE10',
+        discountType: 'percentage',
+        discountValue: 10,
+        maxDiscountAmount: null,
+        eligibleSubtotal: 200,
+        discount: 20,
+        snapshot: promoSnapshot(),
+      });
+      promoCodesService.claimUsage.mockRejectedValue(
+        new AppException(AppErrorCode.PROMO_CODE_USAGE_LIMIT_REACHED, { code: 'SAVE10' }),
+      );
+
+      await expect(
+        service.createCartOrder(
+          buildDto({ items: [{ variantId: VARIANT_ID.toString(), quantity: 2 }], promoCode: 'SAVE10' }),
+        ),
+      ).rejects.toMatchObject({ errorCode: AppErrorCode.PROMO_CODE_USAGE_LIMIT_REACHED });
+      expect(orderModel).not.toHaveBeenCalled();
+    });
+
+    it('no code leaves the order untouched and never resolves one', async () => {
+      const order: any = await service.createCartOrder(
+        buildDto({ items: [{ variantId: VARIANT_ID.toString(), quantity: 2 }] }),
+      );
+      expect(order.total).toBe(800);
+      expect(order.promo).toBeUndefined();
+      expect(promoCodesService.resolveForOrder).not.toHaveBeenCalled();
+      expect(promoCodesService.claimUsage).not.toHaveBeenCalled();
     });
   });
 

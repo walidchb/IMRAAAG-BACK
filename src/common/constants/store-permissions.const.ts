@@ -37,6 +37,11 @@ export const StorePermission = {
   BOXES_MANAGE: 'boxes.manage',
   BOXES_DELETE: 'boxes.delete',
 
+  /** Promo codes: order-level discount codes (online checkout only). */
+  PROMO_CODES_VIEW: 'promo_codes.view',
+  PROMO_CODES_MANAGE: 'promo_codes.manage',
+  PROMO_CODES_DELETE: 'promo_codes.delete',
+
   ORDERS_VIEW: 'orders.view',
   ORDERS_CREATE: 'orders.create',
   ORDERS_UPDATE: 'orders.update',

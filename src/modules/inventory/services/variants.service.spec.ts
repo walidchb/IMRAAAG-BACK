@@ -237,7 +237,8 @@ describe('VariantsService.getPublicMatrix — buy-side shape', () => {
     // price. The raw override is exposed so the picker can show a variant-specific price.
     expect(row.priceOverride).toBeNull();
     expect(row.effectivePrice).toBe(1000);
-    expect(row.compareAtPrice).toBeNull();
+    // Resolved "was": this mock product has no originalPrice, so it equals the selling price.
+    expect(row.compareAtPrice).toBe(1000);
     expect(row).not.toHaveProperty('sku');
     expect(row).not.toHaveProperty('barcode');
     expect(row).not.toHaveProperty('onHand');
@@ -366,9 +367,9 @@ describe('VariantsService.getProductSummaries — price override rollup', () => 
     const summary = (await service.getProductSummaries([PRODUCT_ID.toString()])).get(PRODUCT_ID.toString())!;
 
     expect(summary.variantPrices).toEqual([
-      { priceOverride: 900, compareAtPrice: 1200 },
-      { priceOverride: null, compareAtPrice: null },
-      { priceOverride: null, compareAtPrice: null },
+      { priceOverride: 900, compareAtPrice: 1200, promoStartsAt: null, promoEndsAt: null },
+      { priceOverride: null, compareAtPrice: null, promoStartsAt: null, promoEndsAt: null },
+      { priceOverride: null, compareAtPrice: null, promoStartsAt: null, promoEndsAt: null },
     ]);
   });
 

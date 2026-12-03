@@ -257,6 +257,50 @@ export class Order {
   })
   pricing?: { subtotal: number; customFinalPrice: number; priceAdjustment: number } | null;
 
+  /**
+   * Immutable promo-code evidence (PROMO-CODES-IMPLEMENTATION-PLAN.md §4.2). Present only on
+   * online orders that used a code. Editing or deleting the code never changes this snapshot.
+   *
+   * `usageState` is the idempotency latch for releasing a use: a successful creation sets
+   * `consumed`, and cancel/delete flips it to `released` exactly once.
+   */
+  @Prop({
+    type: {
+      promoCodeId: { type: 'ObjectId', ref: 'PromoCode', required: true },
+      code: { type: String, required: true },
+      discountType: { type: String, required: true },
+      discountValue: { type: Number, required: true },
+      maxDiscountAmount: { type: Number, default: null },
+      appliesTo: { type: String, required: true },
+      productIds: { type: [String], default: [] },
+      eligibleSubtotal: { type: Number, required: true },
+      discountAmount: { type: Number, required: true },
+      usageState: { type: String, enum: ['consumed', 'released'], required: true },
+      appliedAt: { type: Date, required: true },
+      releasedAt: { type: Date, default: null },
+    },
+    _id: false,
+    default: undefined,
+  })
+  promo?: {
+    promoCodeId: Types.ObjectId;
+    code: string;
+    discountType: 'percentage' | 'fixed';
+    discountValue: number;
+    maxDiscountAmount: number | null;
+    appliesTo: 'all' | 'products';
+    productIds: string[];
+    eligibleSubtotal: number;
+    discountAmount: number;
+    usageState: 'consumed' | 'released';
+    appliedAt: Date;
+    releasedAt: Date | null;
+  } | null;
+
+  /** Order-level promo-code discount included in `total`; absent/0 = no code. */
+  @Prop({ type: Number, default: 0 })
+  discount?: number;
+
   @Prop({ type: Object, required: true })
   status: StatusConfig;
 
@@ -447,3 +491,5 @@ OrderSchema.index(
   { storeId: 1, clientRequestId: 1 },
   { unique: true, partialFilterExpression: { clientRequestId: { $type: 'string' } } },
 );
+// Promo usage reconciliation / history lookups.
+OrderSchema.index({ storeId: 1, 'promo.promoCodeId': 1 });

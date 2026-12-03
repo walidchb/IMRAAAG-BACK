@@ -22,6 +22,10 @@ import {
 } from '../schemas/variant-option-value.schema';
 import { AppException } from '../../../common/errors/app-exception';
 import { AppErrorCode } from '../../../common/errors/error-codes.enum';
+import {
+  promoState,
+  resolveUnitPrice,
+} from '../../../common/pricing/promo';
 import { buildVariantLabel, LabelOption, LabelValue } from './variant-label';
 import {
   DEFAULT_LOW_STOCK_THRESHOLD,
@@ -54,7 +58,7 @@ export interface InventoryListItem {
   label: string;
   sku: string | null;
   barcode: string | null;
-  /** Variant override when set, else the product price; used by the Retail label template. */
+  /** Resolved now (promo window aware); used by the Retail label template. */
   effectivePrice: number | null;
   /** The variant's own override (`null` = inherit the product price). Drives inline editing. */
   priceOverride: number | null;
@@ -64,6 +68,13 @@ export interface InventoryListItem {
   compareAtPrice: number | null;
   /** The product's base original price - placeholder for an empty compare-at field. */
   productOriginalPrice: number | null;
+  /** Vendor management state of the variant's promo window. */
+  promoStartsAt: Date | null;
+  promoEndsAt: Date | null;
+  promoState: 'none' | 'scheduled' | 'active' | 'expired';
+  /** Product-level promo window, so the vendor can resolve an inherited variant's price. */
+  productPromoStartsAt: Date | null;
+  productPromoEndsAt: Date | null;
   isActive: boolean;
   onHand: number;
   reserved: number;
@@ -289,9 +300,26 @@ export class InventoryReadService {
     const total: number = facets?.count?.[0]?.n ?? 0;
 
     const dictionary = await this.labelDictionary(storeId);
+    const now = new Date();
 
     return {
-      data: rows.map((r) => ({
+      data: rows.map((r) => {
+        const resolved = resolveUnitPrice(
+          {
+            price: r.prod?.price ?? 0,
+            originalPrice: r.prod?.originalPrice ?? 0,
+            promoStartsAt: r.prod?.promoStartsAt,
+            promoEndsAt: r.prod?.promoEndsAt,
+          },
+          {
+            priceOverride: r.priceOverride ?? null,
+            compareAtPrice: r.compareAtPrice ?? null,
+            promoStartsAt: r.promoStartsAt,
+            promoEndsAt: r.promoEndsAt,
+          },
+          now,
+        );
+        return {
         variantId: String(r._id),
         productId: r.productId ? String(r.productId) : '',
         productName: {
@@ -309,11 +337,19 @@ export class InventoryReadService {
         ),
         sku: r.sku ?? null,
         barcode: r.barcode ?? null,
-        effectivePrice: r.priceOverride ?? r.prod?.price ?? null,
+        effectivePrice: resolved.price,
         priceOverride: r.priceOverride ?? null,
         productPrice: r.prod?.price ?? null,
         compareAtPrice: r.compareAtPrice ?? null,
         productOriginalPrice: r.prod?.originalPrice ?? null,
+        promoStartsAt: r.promoStartsAt ?? null,
+        promoEndsAt: r.promoEndsAt ?? null,
+        promoState: promoState(
+          { startsAt: r.promoStartsAt, endsAt: r.promoEndsAt },
+          now,
+        ),
+        productPromoStartsAt: r.prod?.promoStartsAt ?? null,
+        productPromoEndsAt: r.prod?.promoEndsAt ?? null,
         isActive: !!r.isActive,
         onHand: r.onHand ?? 0,
         reserved: r.reserved ?? 0,
@@ -321,7 +357,8 @@ export class InventoryReadService {
         lowStockThreshold: r.threshold ?? DEFAULT_LOW_STOCK_THRESHOLD,
         isLowStock: computeLowStock(r.available, r.threshold ?? DEFAULT_LOW_STOCK_THRESHOLD),
         updatedAt: r.updatedAt ?? null,
-      })),
+        };
+      }),
       page,
       limit,
       total,

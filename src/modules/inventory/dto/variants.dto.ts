@@ -264,6 +264,24 @@ export class SelectedCombinationDto {
   @Min(0)
   compareAtPrice?: number;
 
+  @ApiPropertyOptional({
+    description:
+      'Start of the promo period for `priceOverride` (ISO-8601 with offset). Both dates or neither; ' +
+      'requires a `priceOverride`.',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsString()
+  promoStartsAt?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'End of the promo period (exclusive, ISO-8601 with offset). Both dates or neither.',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsString()
+  promoEndsAt?: string | null;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsInt()
@@ -323,6 +341,25 @@ export class UpdateVariantDto {
   @IsInt()
   @Min(0)
   compareAtPrice?: number | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Start of the promo period for `priceOverride` (ISO-8601 with offset). null clears. Both dates or neither; ' +
+      'a window requires an effective `priceOverride`.',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsString()
+  promoStartsAt?: string | null;
+
+  @ApiPropertyOptional({
+    description:
+      'End of the promo period (exclusive, ISO-8601 with offset). null clears. Both dates or neither.',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsString()
+  promoEndsAt?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()

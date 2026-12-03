@@ -11,6 +11,7 @@ import {
   ArrayMinSize,
   Matches,
   IsMongoId,
+  MaxLength,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -202,4 +203,11 @@ export class CreateOrderDto {
   @IsOptional()
   @IsString()
   stopDeskCode?: string;
+
+  /** Order-level promo code (online checkout only; ignored for vendor/manual orders). */
+  @ApiPropertyOptional({ description: 'Promo code' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  promoCode?: string;
 }

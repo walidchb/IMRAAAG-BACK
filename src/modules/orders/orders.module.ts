@@ -17,6 +17,7 @@ import { InventoryModule } from '../inventory/inventory.module';
 import { BoxesModule } from '../boxes/boxes.module';
 import { TeamModule } from '../team/team.module';
 import { SubscriptionsModule } from '../subscriptions/subscriptions.module';
+import { PromoCodesModule } from '../promo-codes/promo-codes.module';
 import { StoreSubscriptionGuard } from '../subscriptions/guards/store-subscription.guard';
 
 @Module({
@@ -41,6 +42,8 @@ import { StoreSubscriptionGuard } from '../subscriptions/guards/store-subscripti
     InventoryModule,
     // Box cart resolution: `OrdersModule → BoxesModule → InventoryModule` (acyclic).
     BoxesModule,
+    // Order-level promo codes: `OrdersModule → PromoCodesModule → StoresModule` (acyclic).
+    PromoCodesModule,
     SubscriptionsModule,
   ],
   controllers: [OrdersController, OrderStatusesController],

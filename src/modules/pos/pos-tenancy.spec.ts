@@ -21,6 +21,7 @@ import { OrderStatusesService } from '../orders/order-statuses.service';
 import { ReservationsService } from '../inventory/services/reservations.service';
 import { VariantsService } from '../inventory/services/variants.service';
 import { BoxesService } from '../boxes/boxes.service';
+import { PromoCodesService } from '../promo-codes/promo-codes.service';
 import { AppException } from '../../common/errors/app-exception';
 import { StoreAccessService } from '../team/store-access.service';
 import { AppErrorCode } from '../../common/errors/error-codes.enum';
@@ -371,6 +372,7 @@ describe('POS tenancy isolation', () => {
                 .mockResolvedValue(new Map([[VARIANT_B.toString(), foreignSnapshot()]])),
             },
           },
+          { provide: PromoCodesService, useValue: { resolveForOrder: jest.fn(), claimUsage: jest.fn(), releaseUsage: jest.fn(), preview: jest.fn() } },
           { provide: AuditService, useValue: { record: jest.fn().mockResolvedValue(undefined) } },
           {
             provide: BoxesService,

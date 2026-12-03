@@ -43,6 +43,7 @@ import {
 import { ORDER_STATUS_VALUES, ORDER_STATUS_TRANSITIONS, ARCHIVABLE_ORDER_STATUSES, OrderStatus } from '../../common/constants/order-statuses.const';
 import { DELIVERY_STATUS_CONFLICT_CODES } from '../../common/constants/delivery-status.const';
 import { OrderSource } from '../../common/constants/order-sources.const';
+import { resolveUnitPrice } from '../../common/pricing/promo';
 import { Role } from '../../common/constants/roles.enum';
 import { StoresService } from '../stores/stores.service';
 import { StoreAccessService } from '../team/store-access.service';
@@ -60,6 +61,7 @@ import { ReceiveReturnDto } from '../inventory/dto/reservations.dto';
 import { BoxesService } from '../boxes/boxes.service';
 import { BoxCartLineQuote } from '../boxes/box.types';
 import { SubscriptionAccessService } from '../subscriptions/subscription-access.service';
+import { PromoCodesService } from '../promo-codes/promo-codes.service';
 
 export interface RequestUser {
   id: string;
@@ -122,6 +124,19 @@ export interface CartQuote {
   /** Box lines; additive, so product-only quotes keep their exact old shape. */
   bundleLines?: BoxCartLineQuote[];
   subtotal: number;
+  /** Additive promo-code preview (present only when the request carried `promoCode`). */
+  promo?: {
+    applied: boolean;
+    code: string;
+    discountType?: 'percentage' | 'fixed';
+    discountValue?: number;
+    maxDiscountAmount?: number | null;
+    eligibleSubtotal: number;
+    discount: number;
+    errorCode?: string;
+  };
+  discount?: number;
+  discountedSubtotal?: number;
   hasBlockingIssues: boolean;
 }
 
@@ -155,6 +170,8 @@ interface CreateOrderOptions {
   idempotencyKey?: string;
   /** Fixed-price Box commercial total (already `Σ bundle.price × quantity`). */
   bundlesTotal?: number;
+  /** The single instant this request prices against (cart quote + write agree). */
+  now?: Date;
 }
 
 /** The register-facing shape of a parked sale (matches the frontend's `PosHeldCart`). */
@@ -367,6 +384,7 @@ export class OrdersService {
     private readonly variantsService: VariantsService,
     private readonly auditService: AuditService,
     private readonly boxesService: BoxesService,
+    private readonly promoCodesService: PromoCodesService,
     @Optional() private readonly subscriptionAccessService?: SubscriptionAccessService,
   ) {}
 
@@ -657,7 +675,7 @@ export class OrdersService {
 
     await this.assertOrderCreationEntitled(storeRef.storeId);
 
-    const now = new Date();
+    const now = options.now ?? new Date();
 
     if (!user) {
       // The storefront checkout is anonymous, so none of its audit metadata can be trusted: a
@@ -706,7 +724,7 @@ export class OrdersService {
     const products = productLookupIds.length > 0
       ? await this.productModel
           .find({ _id: { $in: productLookupIds } })
-          .select('price weight originalPrice published isArchived')
+          .select('price weight originalPrice promoStartsAt promoEndsAt published isArchived')
           .lean()
           .exec()
       : [];
@@ -728,12 +746,23 @@ export class OrdersService {
       });
     }
 
-    const productMap = new Map<string, { price: number; weight: number; originalPrice: number | null }>();
+    const productMap = new Map<
+      string,
+      {
+        price: number;
+        weight: number;
+        originalPrice: number | null;
+        promoStartsAt?: Date | null;
+        promoEndsAt?: Date | null;
+      }
+    >();
     for (const p of products) {
       productMap.set(String(p._id), {
         price: (p as any).price,
         weight: (p as any).weight,
         originalPrice: (p as any).originalPrice ?? null,
+        promoStartsAt: (p as any).promoStartsAt ?? null,
+        promoEndsAt: (p as any).promoEndsAt ?? null,
       });
     }
 
@@ -760,7 +789,15 @@ export class OrdersService {
       let price = item.price;
       let weight = item.weight;
       let originalPrice: number | null = null;
-      let product: { price: number; weight: number; originalPrice: number | null } | undefined;
+      let product:
+        | {
+            price: number;
+            weight: number;
+            originalPrice: number | null;
+            promoStartsAt?: Date | null;
+            promoEndsAt?: Date | null;
+          }
+        | undefined;
 
       if (!isBundleComponent && item.productId) {
         product = productMap.get(item.productId);
@@ -816,33 +853,50 @@ export class OrdersService {
         // server-side data; the client-sent price must never win (spec §7.2 rule 7, "do not
         // trust stock/price values sent by the client"). A vendor's manual order keeps its
         // editable line price: the seller may be recording a negotiated/adjusted sale.
+        const variantProduct = productMap.get(snapshot.productId);
         if (isBundleComponent) {
           // The Box resolver already priced this line from server-side data. Keep that
           // reference price and never re-price it (the charge is the bundle price).
           price = (item as any).bundleReferencePrice ?? item.price;
           originalPrice = (item as any).originalPrice ?? null;
           if (!weight || weight <= 0) {
-            weight = productMap.get(snapshot.productId)?.weight ?? weight;
+            weight = variantProduct?.weight ?? weight;
           }
         } else if (user) {
-          price = snapshot.priceOverride ?? price;
-          originalPrice = snapshot.compareAtPrice ?? product?.originalPrice ?? null;
-        } else {
-          const variantProduct = productMap.get(snapshot.productId);
-          if (snapshot.priceOverride === null || snapshot.priceOverride === undefined) {
-            if (!variantProduct) {
-              throw new AppException(AppErrorCode.ORDER_PRODUCT_NOT_AVAILABLE, {
-                name: item.productName,
-              });
+          // Keep the seller's negotiated line price, but default the prefill to the
+          // server-resolved price (time-aware) when the line carries a variant promo. The
+          // seller's typed price is never replaced by the plain product price.
+          if (variantProduct) {
+            const resolved = resolveUnitPrice(
+              { ...variantProduct, originalPrice: variantProduct.originalPrice ?? 0 },
+              snapshot,
+              now,
+            );
+            if (snapshot.priceOverride != null) {
+              price = resolved.price;
             }
-            price = variantProduct.price;
-            if (!weight || weight <= 0) {
-              weight = variantProduct.weight;
-            }
+            originalPrice = resolved.compareAtPrice;
           } else {
-            price = snapshot.priceOverride;
+            originalPrice = snapshot.compareAtPrice ?? product?.originalPrice ?? null;
           }
-          originalPrice = snapshot.compareAtPrice ?? variantProduct?.originalPrice ?? null;
+        } else {
+          if (!variantProduct) {
+            throw new AppException(AppErrorCode.ORDER_PRODUCT_NOT_AVAILABLE, {
+              name: item.productName,
+            });
+          }
+          // Server is the source of truth: a scheduled/expired promo is never charged, and
+          // the line snapshots the resolved charge + regular "was" at this single `now`.
+          const resolved = resolveUnitPrice(
+            { ...variantProduct, originalPrice: variantProduct.originalPrice ?? 0 },
+            snapshot,
+            now,
+          );
+          price = resolved.price;
+          originalPrice = resolved.compareAtPrice;
+          if (!weight || weight <= 0) {
+            weight = variantProduct.weight;
+          }
         }
       }
 
@@ -895,7 +949,52 @@ export class OrdersService {
         );
     // Boxes are charged at their fixed price, never at the sum of component reference prices
     // (BR9). `bundlesTotal` is resolved by `BoxesService` from stored Box prices.
-    const total = itemsTotal + (options.bundlesTotal ?? 0) + shippingFee;
+    // Order-level promo code (online checkout only): resolved AFTER every line is priced, on
+    // the eligible subtotal, so it never touches the product/variant promo resolution above.
+    let promoSnapshot: any = null;
+    let promoDiscount = 0;
+    let promoId: Types.ObjectId | null = null;
+    const incomingPromoCode = !user ? (createOrderDto as any).promoCode : undefined;
+    if (incomingPromoCode) {
+      if (!storeRef.storeId) {
+        throw new AppException(AppErrorCode.PROMO_CODE_NOT_SUPPORTED, {
+          reason: 'store_required',
+        });
+      }
+      const commercialLines = items
+        .filter((line: any) => !line.bundleGroupId && line.productId)
+        .map((line: any) => ({
+          productId: String(line.productId),
+          lineTotal: Number(line.price) * Number(line.quantity),
+        }));
+      const bundleLines = ((createOrderDto as any).bundles ?? []).map((bundle: any) => ({
+        lineTotal:
+          bundle.lineTotal != null
+            ? Number(bundle.lineTotal)
+            : Number(bundle.price) * Number(bundle.quantity),
+        productIds: [
+          ...new Set(
+            (bundle.contents ?? [])
+              .map((content: any) => content?.productId)
+              .filter((id: any) => !!id)
+              .map((id: any) => String(id)),
+          ),
+        ],
+      }));
+      const resolved = await this.promoCodesService.resolveForOrder({
+        storeId: storeRef.storeId,
+        code: incomingPromoCode,
+        lines: commercialLines,
+        bundles: bundleLines,
+        now,
+      });
+      promoDiscount = resolved.discount;
+      promoSnapshot = resolved.snapshot;
+      promoId = resolved.snapshot.promoCodeId;
+    }
+
+    const total =
+      itemsTotal + (options.bundlesTotal ?? 0) + shippingFee - promoDiscount;
 
     // A public checkout may not pin the carrier: the store's wilaya attribution (or its enabled
     // default) decides. A vendor entering an order by hand may still choose.
@@ -926,10 +1025,17 @@ export class OrdersService {
     const storeId = storeRef.storeId;
 
     const quotaReserved = await this.reserveOrderQuota(storeId);
+    let promoClaimed = false;
     let saved!: OrderDocument;
     let retries = 0;
 
     try {
+      // Consume one use only after everything else resolved, just before the write. A later
+      // failure releases it exactly once in the catch below.
+      if (promoId) {
+        await this.promoCodesService.claimUsage(promoId, now);
+        promoClaimed = true;
+      }
       while (true) {
         const nextNumber = await this.generateOrderNo();
 
@@ -955,6 +1061,7 @@ export class OrdersService {
           status: placedStatus,
           history: [{ status: placedStatus, date: now, user: user ? this.actorLabel(user) : 'Customer' }],
           updatedAt: now,
+          ...(promoSnapshot ? { promo: promoSnapshot, discount: promoDiscount } : {}),
           ...(isCart && options.idempotencyKey ? { clientRequestId: options.idempotencyKey } : {}),
         });
 
@@ -977,8 +1084,15 @@ export class OrdersService {
                 .findOne({ storeId: new Types.ObjectId(String(storeId)), clientRequestId: options.idempotencyKey })
                 .exec();
               if (existing) {
-                // The replay must not consume a slot of its own.
+                // The replay must not consume a slot or a promo use of its own.
                 await this.releaseOrderQuota(storeId, quotaReserved);
+                if (promoClaimed && promoId) {
+                  await this.promoCodesService.releaseUsage(promoId).catch((releaseErr) => {
+                    this.logger.warn(
+                      `Failed to release promo use on idempotency replay: ${String(releaseErr?.message ?? releaseErr)}`,
+                    );
+                  });
+                }
                 return existing;
               }
             }
@@ -991,8 +1105,17 @@ export class OrdersService {
         }
       }
     } catch (err) {
-      // No order document was written, so give the slot back exactly once.
-      if (!saved) await this.releaseOrderQuota(storeId, quotaReserved);
+      // No order document was written, so give the slot and the promo use back exactly once.
+      if (!saved) {
+        await this.releaseOrderQuota(storeId, quotaReserved);
+        if (promoClaimed && promoId) {
+          await this.promoCodesService.releaseUsage(promoId).catch((releaseErr) => {
+            this.logger.warn(
+              `Failed to release promo use after a failed order write: ${String(releaseErr?.message ?? releaseErr)}`,
+            );
+          });
+        }
+      }
       throw err;
     }
 
@@ -1043,11 +1166,13 @@ export class OrdersService {
       ? (await this.subscriptionAccessService!.getPublicState(dto.storeId)).acceptingOrders
       : undefined;
     const locale = dto.locale ?? 'en';
+    const now = new Date();
     const resolved = await this.resolveCartLines(
       new Types.ObjectId(dto.storeId),
       store,
       dto.items ?? [],
       locale,
+      now,
     );
     const bundles = await this.boxesService.resolveForCart(
       new Types.ObjectId(dto.storeId),
@@ -1061,10 +1186,41 @@ export class OrdersService {
     );
     const subtotal = resolved.quote.subtotal + bundleSubtotal;
 
+    let promo: any;
+    let discount = 0;
+    let discountedSubtotal = subtotal;
+    if (dto.promoCode) {
+      const lines = resolved.quote.lines.map((line) => ({
+        productId: String(line.productId),
+        lineTotal: Number(line.unitPrice) * Number(line.quantity),
+      }));
+      const bundleLines = (bundles.bundleLines ?? []).map((line) => ({
+        lineTotal: Number(line.lineTotal),
+        productIds: [
+          ...new Set(
+            (line.selections ?? [])
+              .map((selection) => selection?.productId)
+              .filter((id): id is string => !!id)
+              .map((id) => String(id)),
+          ),
+        ],
+      }));
+      promo = await this.promoCodesService.preview({
+        storeId: dto.storeId,
+        code: dto.promoCode,
+        lines,
+        bundles: bundleLines,
+        now,
+      });
+      discount = promo.applied ? promo.discount : 0;
+      discountedSubtotal = subtotal - discount;
+    }
+
     return {
       ...resolved.quote,
       bundleLines: bundles.bundleLines,
       subtotal,
+      ...(promo ? { promo, discount, discountedSubtotal } : {}),
       hasBlockingIssues:
         resolved.quote.hasBlockingIssues ||
         bundles.bundleLines.some((line) => !line.isAvailable),
@@ -1096,17 +1252,16 @@ export class OrdersService {
       .exec();
     if (replay) return replay;
 
-    if (dto.shippingMethod === 'home' && !dto.customer?.address?.trim()) {
-      throw new AppException(AppErrorCode.VALIDATION_REQUIRED, { field: 'customer.address' });
-    }
-
     const store = await this.resolveActiveStore(dto.storeId);
     const locale = dto.locale ?? 'en';
+    // One clock for the quote and the write: a promo boundary cannot split them.
+    const now = new Date();
     const resolved = await this.resolveCartLines(
       new Types.ObjectId(dto.storeId),
       store,
       dto.items ?? [],
       locale,
+      now,
     );
     const bundles = await this.boxesService.resolveForCart(
       new Types.ObjectId(dto.storeId),
@@ -1177,6 +1332,7 @@ export class OrdersService {
       bundles: bundles.bundleSnapshots,
       total: resolved.quote.subtotal + bundles.bundlesTotal,
       stopDeskCode: dto.stopDeskCode,
+      promoCode: dto.promoCode,
     } as unknown as CreateOrderDto;
 
     return this.createOrderInternal(internalDto, undefined, {
@@ -1185,6 +1341,7 @@ export class OrdersService {
       locale,
       idempotencyKey: dto.idempotencyKey,
       bundlesTotal: bundles.bundlesTotal,
+      now,
     });
   }
 
@@ -1203,8 +1360,11 @@ export class OrdersService {
     store: any,
     items: CartItemDto[],
     locale: 'en' | 'ar' | 'fr',
+    now: Date = new Date(),
   ): Promise<ResolvedCartResult> {
     const storeKey = String(storeId);
+    // `now` is supplied by the caller so a cart create uses one clock for the quote and the
+    // order write; a standalone quote defaults to this instant.
 
     const snapshots = await this.variantsService.snapshotsForVariants(
       items.map((item) => item.variantId),
@@ -1221,7 +1381,9 @@ export class OrdersService {
     const products = productIds.length
       ? await this.productModel
           .find({ _id: { $in: productIds } })
-          .select('nameEn nameAr nameFr slug image images price originalPrice published storeId isArchived')
+          .select(
+            'nameEn nameAr nameFr slug image images price originalPrice promoStartsAt promoEndsAt published storeId isArchived',
+          )
           .lean()
           .exec()
       : [];
@@ -1281,8 +1443,25 @@ export class OrdersService {
       const productId = snapshot?.productId ?? '';
       const productName = localizedName(product);
       const productSlug = product?.slug ?? '';
-      const unitPrice = snapshot?.priceOverride ?? product?.price ?? 0;
-      const compareAtPrice = snapshot?.compareAtPrice ?? product?.originalPrice ?? null;
+      const resolved = resolveUnitPrice(
+        {
+          price: product?.price ?? 0,
+          originalPrice: product?.originalPrice ?? 0,
+          promoStartsAt: product?.promoStartsAt,
+          promoEndsAt: product?.promoEndsAt,
+        },
+        snapshot
+          ? {
+              priceOverride: snapshot.priceOverride ?? null,
+              compareAtPrice: snapshot.compareAtPrice ?? null,
+              promoStartsAt: snapshot.promoStartsAt,
+              promoEndsAt: snapshot.promoEndsAt,
+            }
+          : null,
+        now,
+      );
+      const unitPrice = resolved.price;
+      const compareAtPrice = resolved.compareAtPrice;
       const image = snapshot?.image ?? product?.image ?? product?.images?.[0] ?? null;
       const variantLabel = snapshot?.snapshot?.label ?? '';
       const optionValueIds = snapshot?.optionValueIds ?? [];
@@ -1366,12 +1545,13 @@ export class OrdersService {
     const products = productIds.length
       ? await this.productModel
           .find({ _id: { $in: productIds } })
-          .select('price nameEn nameFr nameAr originalPrice isArchived')
+          .select('price nameEn nameFr nameAr originalPrice promoStartsAt promoEndsAt isArchived')
           .lean()
           .exec()
       : [];
     const productById = new Map(products.map((p: any) => [String(p._id), p]));
 
+    const now = new Date();
     let itemsTotal = 0;
     const items = inputs.map((input) => {
       const snapshot = snapshots.get(input.variantId);
@@ -1406,13 +1586,28 @@ export class OrdersService {
           productId: snapshot.productId,
         });
       }
-      // Server-authoritative price (spec A7.2 rule 7): the variant override wins, then the
-      // product price. A client-sent `price` is validated by the DTO and then discarded here.
-      const price = snapshot.priceOverride ?? product?.price ?? 0;
-      // D12: pre-discount unit price snapshotted at sale time - the variant's compare-at,
-      // falling back to the product's `originalPrice`; `null` when none exists (always
-      // written on new lines, never backfilled into legacy orders).
-      const originalPrice = snapshot.compareAtPrice ?? (product as any)?.originalPrice ?? null;
+      // Server-authoritative price (spec A7.2 rule 7), resolved against the promo window at
+      // sale time: the variant override while active, else its regular price / the product's.
+      // A client-sent `price` is validated by the DTO and then discarded here.
+      const resolved = resolveUnitPrice(
+        {
+          price: (product as any)?.price ?? 0,
+          originalPrice: (product as any)?.originalPrice ?? 0,
+          promoStartsAt: (product as any)?.promoStartsAt,
+          promoEndsAt: (product as any)?.promoEndsAt,
+        },
+        {
+          priceOverride: snapshot.priceOverride ?? null,
+          compareAtPrice: snapshot.compareAtPrice ?? null,
+          promoStartsAt: snapshot.promoStartsAt,
+          promoEndsAt: snapshot.promoEndsAt,
+        },
+        now,
+      );
+      const price = resolved.price;
+      // D12: pre-discount unit price snapshotted at sale time (resolved "was"). Equals the
+      // charge when no promo is active, so analytics records a zero discount.
+      const originalPrice = resolved.compareAtPrice;
       itemsTotal += price * input.quantity;
 
       return {
@@ -2801,7 +2996,7 @@ export class OrdersService {
     }
     const narrowedFilter = Object.keys(extraFilter).length > 0 ? extraFilter : undefined;
 
-    return withOptionalSession(this.orderModel, this.logger, session, async (activeSession) => {
+    const result = await withOptionalSession(this.orderModel, this.logger, session, async (activeSession) => {
       let from = currentSlug;
 
       for (const step of steps) {
@@ -2868,6 +3063,18 @@ export class OrdersService {
         orderNo,
       };
     });
+
+    // The carrier may cancel an order; that ends the promo use exactly like a vendor cancel.
+    // The order-level `consumed → released` flip keeps a retried poll idempotent.
+    if (result.applied && target === OrderStatus.CANCELLED) {
+      await this.releasePromoForOrder(existing).catch((err) => {
+        this.logger.warn(
+          `Failed to release promo use for carrier-cancelled order ${orderNo}: ${String(err?.message ?? err)}`,
+        );
+      });
+    }
+
+    return result;
   }
 
   /** Reads one order for a carrier advance, inside the caller's transaction when there is one. */
@@ -2995,8 +3202,7 @@ export class OrdersService {
   private async claimDeleteWithInventory(
     id: string,
     actorUserId: Types.ObjectId | null,
-  ): Promise<OrderDocument | null> {
-    const session = await openTransactionSession(this.orderModel, this.logger);
+  ): Promise<OrderDocument | null> {    const session = await openTransactionSession(this.orderModel, this.logger);
     try {
       let claimed: OrderDocument | null = null;
 
@@ -3019,6 +3225,36 @@ export class OrdersService {
       return claimed;
     } finally {
       await session.endSession();
+    }
+  }
+
+  /**
+   * Releases a promo-code use exactly once when an order becomes `cancelled` or is deleted.
+   *
+   * The order-level conditional flip (`consumed → released`) is the idempotency latch: two
+   * concurrent cancels, or a cancel followed by a delete, decrement `usedCount` at most once.
+   */
+  private async releasePromoForOrder(
+    order: any,
+    session?: ClientSession,
+  ): Promise<void> {
+    const promo = order?.promo;
+    if (!promo?.promoCodeId || promo.usageState !== 'consumed') return;
+
+    const flipped = await this.orderModel
+      .findOneAndUpdate(
+        { _id: order._id, 'promo.usageState': 'consumed' },
+        {
+          $set: {
+            'promo.usageState': 'released',
+            'promo.releasedAt': new Date(),
+          },
+        },
+        { new: true, session },
+      )
+      .exec();
+    if (flipped) {
+      await this.promoCodesService.releaseUsage(promo.promoCodeId, session);
     }
   }
 
@@ -3169,8 +3405,23 @@ export class OrdersService {
       });
     }
 
-    // D-5 (revised): the editable window is `placed` (nothing reserved yet) and `confirmed`
-    // (reservation held, reconciled with the write below). From `dispatched` on, the units have
+    // A promo order's total embeds the frozen discount. Re-pricing its lines, total or shipping
+    // fee by hand would silently break the snapshot vs total invariant, so those three fields are
+    // locked. Metadata/status/customer/delivery edits remain allowed.
+    if (
+      (existing as any).promo &&
+      (updateOrderDto.items !== undefined ||
+        updateOrderDto.total !== undefined ||
+        updateOrderDto.shippingFee !== undefined)
+    ) {
+      throw new AppException(AppErrorCode.INVALID_ORDER_TRANSITION, {
+        orderNo: existing.orderNo,
+        from: existingSlug,
+        reason: 'promo_order_locked',
+      });
+    }
+
+    // D-5 (revised): the editable window is `placed` (nothing reserved yet) and `confirmed`    // (reservation held, reconciled with the write below). From `dispatched` on, the units have
     // left the warehouse: rewriting lines would change what was actually shipped, and the stock
     // behind them is already consumed rather than promised, so no reservation could follow it.
     const itemsEditable = existingSlug === 'placed' || existingSlug === 'confirmed';
@@ -3409,6 +3660,15 @@ export class OrdersService {
 
     if (!updated) throw new AppException(AppErrorCode.ORDER_NOT_FOUND, { id });
 
+    // A cancel releases the promo use exactly once; every other transition keeps it consumed.
+    if (updateOrderDto.status === 'cancelled' && updateOrderDto.status !== existingSlug) {
+      await this.releasePromoForOrder(updated).catch((err) => {
+        this.logger.warn(
+          `Failed to release promo use for cancelled order ${existing.orderNo}: ${String(err?.message ?? err)}`,
+        );
+      });
+    }
+
     // H12: the trail records who moved an order and what changed, never the payload itself.
     if (updateOrderDto.status && updateOrderDto.status !== existingSlug) {
       await this.auditService.record({
@@ -3507,6 +3767,13 @@ export class OrdersService {
     if (!claimed) {
       throw new AppException(AppErrorCode.ORDER_ALREADY_DELETED, { id });
     }
+
+    // Deleting an order ends its life: release the promo use it consumed (idempotent).
+    await this.releasePromoForOrder(claimed).catch((err) => {
+      this.logger.warn(
+        `Failed to release promo use for deleted order ${existing.orderNo}: ${String(err?.message ?? err)}`,
+      );
+    });
 
     await this.auditService.record({
       action: AuditAction.ORDER_UPDATE,
@@ -3753,6 +4020,11 @@ export class OrdersService {
           const claimed = await this.claimDeleteWithInventory(String(order._id), actorUserId);
           if (claimed) {
             deleteCount += 1;
+            await this.releasePromoForOrder(claimed).catch((err) => {
+              this.logger.warn(
+                `Failed to release promo use for deleted order ${order.orderNo}: ${String(err?.message ?? err)}`,
+              );
+            });
           } else {
             deleteErrors.push(`Order ${order.orderNo}: already deleted, skipped`);
           }
@@ -3878,6 +4150,13 @@ export class OrdersService {
 
       if (claimed) {
         modifiedCount += 1;
+        if (targetSlug === OrderStatus.CANCELLED) {
+          await this.releasePromoForOrder(claimed).catch((err) => {
+            this.logger.warn(
+              `Failed to release promo use for bulk-cancelled order ${order.orderNo}: ${String(err?.message ?? err)}`,
+            );
+          });
+        }
         // The bulk path used to skip the audit trail entirely, leaving a batch confirm/cancel
         // attributable only through the order's own history. Record it like a single update.
         await this.auditService.record({

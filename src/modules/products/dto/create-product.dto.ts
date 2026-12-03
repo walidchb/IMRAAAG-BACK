@@ -81,6 +81,25 @@ export class CreateProductDto {
   @Min(0)
   price?: number;
 
+  @ApiPropertyOptional({
+    description:
+      'Start of the promo period for `price` (ISO-8601 with offset). Both dates or neither; ' +
+      'omitted/null = permanent promo.',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsString()
+  promoStartsAt?: string | null;
+
+  @ApiPropertyOptional({
+    description:
+      'End of the promo period (exclusive, ISO-8601 with offset). Both dates or neither.',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsString()
+  promoEndsAt?: string | null;
+
   @ApiProperty({ description: 'Weight in kg' })
   @IsNumber()
   @Min(0)

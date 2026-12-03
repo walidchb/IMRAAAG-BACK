@@ -19,6 +19,12 @@ import { AuditAction } from '../../common/constants/audit-action.enum';
 import { ResourceType } from '../../common/constants/resource-type.enum';
 import { VariantsService } from '../inventory/services/variants.service';
 import { NOT_ARCHIVED_PRODUCT_FILTER } from '../../common/constants/product.const';
+import {
+  assertPromoWindow,
+  promoState,
+  resolveProductPrice,
+  resolveUnitPrice,
+} from '../../common/pricing/promo';
 
 function firstNonEmpty(...values: (string | undefined | null)[]): string {
   return values.find((v) => typeof v === 'string' && v.trim().length > 0) || '';
@@ -207,6 +213,11 @@ export class ProductsService {
       createProductDto.originalPrice,
     );
 
+    const promoWindow = assertPromoWindow({
+      startsAt: createProductDto.promoStartsAt,
+      endsAt: createProductDto.promoEndsAt,
+    });
+
     const filled = fillLanguages(createProductDto.nameEn, createProductDto.nameAr, createProductDto.nameFr);
 
     const baseName = firstNonEmpty(createProductDto.nameEn, createProductDto.nameAr, createProductDto.nameFr);
@@ -242,6 +253,8 @@ export class ProductsService {
       ...(storeId ? { storeId } : {}),
       ...filled,
       price: createProductDto.price ?? createProductDto.originalPrice,
+      promoStartsAt: promoWindow.startsAt,
+      promoEndsAt: promoWindow.endsAt,
       slug,
     });
 
@@ -414,7 +427,23 @@ export class ProductsService {
     const hasMore = items.length > limit;
     if (hasMore) items.pop();
 
-    await this.attachVariantSummaries(items);
+    // One clock for the whole page: every product and its variant range resolve against the
+    // same instant, so a promo boundary cannot split a listing mid-response.
+    const now = new Date();
+    await this.attachVariantSummaries(items, now);
+
+    // Public `price` is the resolved display price; a scheduled/expired promo never leaks.
+    for (const item of items) {
+      (item as any).price = resolveProductPrice(
+        {
+          price: (item as any).price ?? 0,
+          originalPrice: (item as any).originalPrice ?? 0,
+          promoStartsAt: (item as any).promoStartsAt,
+          promoEndsAt: (item as any).promoEndsAt,
+        },
+        now,
+      ).price;
+    }
 
     let nextCursor: CursorDto | null = null;
     if (items.length > 0) {
@@ -441,6 +470,7 @@ export class ProductsService {
    */
   private async attachVariantSummaries(
     items: Array<Record<string, any>>,
+    now: Date = new Date(),
   ): Promise<void> {
     if (items.length === 0) return;
 
@@ -452,34 +482,45 @@ export class ProductsService {
       const summary = summaries.get(String(product._id));
       if (!summary) continue;
 
-      const basePrice = product.price ?? 0;
-      const min = summary.hasPriceOverride
-        ? Math.min(summary.overrideMin as number, basePrice)
-        : basePrice;
-      const max = summary.hasPriceOverride
-        ? Math.max(summary.overrideMax as number, basePrice)
-        : basePrice;
+      const productInput = {
+        price: product.price ?? 0,
+        originalPrice: product.originalPrice ?? 0,
+        promoStartsAt: product.promoStartsAt,
+        promoEndsAt: product.promoEndsAt,
+      };
+      const resolvedProduct = resolveProductPrice(productInput, now);
 
-      // The listing pairs "from <min>" with the compare-at of the variant that actually owns
-      // that minimum, so the struck-through "was" and the discount badge describe the same
-      // unit. A null stays null; the card then falls back to the product's own originalPrice.
+      // Resolve every variant against its own window (a variant with no override inherits the
+      // product's current resolution), so a scheduled/expired promo drops out of the range.
       const variantPrices = summary.variantPrices ?? [];
-      const effectiveOf = (p: { priceOverride: number | null }) =>
-        typeof p.priceOverride === 'number' ? p.priceOverride : basePrice;
-      const owner =
-        variantPrices.find((p) => effectiveOf(p) === min) ??
-        summary.variantPrices?.reduce<(typeof summary.variantPrices)[number] | undefined>(
-          (best, p) => (!best || effectiveOf(p) < effectiveOf(best) ? p : best),
-          undefined,
-        );
+      const resolvedVariants = variantPrices.map((p) => {
+        const resolved = resolveUnitPrice(productInput, p, now);
+        return { price: resolved.price, compareAtPrice: resolved.compareAtPrice };
+      });
+
+      let min = resolvedProduct.price;
+      let max = resolvedProduct.price;
+      for (const v of resolvedVariants) {
+        if (v.price < min) min = v.price;
+        if (v.price > max) max = v.price;
+      }
+
+      // Pair "from <min>" with the resolved compare-at of the variant that owns that minimum,
+      // so the struck-through "was" and the discount badge describe the same unit.
+      const owner = resolvedVariants.find((v) => v.price === min);
+      const compareAtPrice = owner
+        ? owner.compareAtPrice
+        : typeof product.originalPrice === 'number'
+          ? product.originalPrice
+          : null;
 
       // `variantPrices` is an internal derivation input, never part of the public payload.
       const { variantPrices: _variantPrices, ...publicSummary } = summary;
       product.variantSummary = {
         ...publicSummary,
-        // A variant with no override inherits `Product.price`, so that price belongs in the
-        // range — otherwise one cheap override would report a false minimum.
-        priceRange: { min, max, compareAtPrice: owner?.compareAtPrice ?? null },
+        // A variant with no override inherits the product price, so it belongs in the range —
+        // otherwise one cheap override would report a false minimum.
+        priceRange: { min, max, compareAtPrice },
       };
     }
   }
@@ -671,7 +712,24 @@ export class ProductsService {
     // The seller listing is the main surface for variants, so it needs the same summary as
     // findAll: without it a product row shows no availability, no price range and no variant
     // count, and the seller cannot tell a stocked variant product from an out-of-stock one.
-    await this.attachVariantSummaries(items as unknown as Array<Record<string, any>>);
+    const now = new Date();
+    await this.attachVariantSummaries(items as unknown as Array<Record<string, any>>, now);
+
+    // Vendor surfaces keep the *configured* promo price and add the resolved price + state so
+    // the seller can manage a scheduled/expired promo that customers no longer see.
+    for (const item of items as unknown as Array<Record<string, any>>) {
+      const input = {
+        price: item.price ?? 0,
+        originalPrice: item.originalPrice ?? 0,
+        promoStartsAt: item.promoStartsAt,
+        promoEndsAt: item.promoEndsAt,
+      };
+      item.effectivePrice = resolveProductPrice(input, now).price;
+      item.promoState = promoState(
+        { startsAt: item.promoStartsAt, endsAt: item.promoEndsAt },
+        now,
+      );
+    }
 
     return {
       products: items as Product[],
@@ -708,19 +766,44 @@ export class ProductsService {
       );
       // Only *active* variants and values reach the storefront — an inactive variant is
       // not buyable, and exposing it invites orders against stock that is not for sale.
+      // Promo management fields (dates/state) are seller-only and are stripped here.
       (plain as any).variantMatrix = {
         ...matrix,
+        productPromoStartsAt: undefined,
+        productPromoEndsAt: undefined,
+        productPromoState: undefined,
         options: matrix.options.map((o) => ({
           ...o,
           values: o.values.filter((v) => v.isActive),
         })),
-        variants: matrix.variants.filter((v) => v.isActive && !v.isDeleted),
+        variants: matrix.variants
+          .filter((v) => v.isActive && !v.isDeleted)
+          .map((v) => ({
+            ...v,
+            promoStartsAt: undefined,
+            promoEndsAt: undefined,
+            promoState: undefined,
+          })),
       };
     } catch (err: any) {
       // A matrix failure must not take the product page down with it: the buyer can still
       // see the product, and the seller surfaces the error in the dashboard.
       this.logger.warn(`Failed to build variant matrix for product ${id}: ${err?.message}`);
     }
+
+    // Public payload exposes the resolved display price and no promo window.
+    const now = new Date();
+    (plain as any).price = resolveProductPrice(
+      {
+        price: (plain as any).price ?? 0,
+        originalPrice: (plain as any).originalPrice ?? 0,
+        promoStartsAt: (plain as any).promoStartsAt,
+        promoEndsAt: (plain as any).promoEndsAt,
+      },
+      now,
+    ).price;
+    delete (plain as any).promoStartsAt;
+    delete (plain as any).promoEndsAt;
     return plain as Product;
   }
 
@@ -753,7 +836,20 @@ export class ProductsService {
         await this.storesService.findOne(String(product.storeId));
       }
 
-      return product;
+      // Public payload: resolved display price, no promo window.
+      const plain = product.toObject() as Record<string, any>;
+      plain.price = resolveProductPrice(
+        {
+          price: plain.price ?? 0,
+          originalPrice: plain.originalPrice ?? 0,
+          promoStartsAt: plain.promoStartsAt,
+          promoEndsAt: plain.promoEndsAt,
+        },
+        new Date(),
+      ).price;
+      delete plain.promoStartsAt;
+      delete plain.promoEndsAt;
+      return plain as unknown as Product;
     }
 
   async update(id: string, updateProductDto: UpdateProductDto, userEmail: string, userId?: string): Promise<Product> {
@@ -795,9 +891,32 @@ export class ProductsService {
 
     for (const key of Object.keys(updateProductDto) as (keyof UpdateProductDto)[]) {
       if (key === 'nameEn' || key === 'nameAr' || key === 'nameFr') continue;
+      // Promo window is parsed/validated below so an offset-less string can never be
+      // interpreted as server-local time by Mongoose's date cast.
+      if (key === 'promoStartsAt' || key === 'promoEndsAt') continue;
       if (updateProductDto[key] !== undefined) {
         (updateData as Record<string, unknown>)[key] = updateProductDto[key] as unknown;
       }
+    }
+
+    // The window is validated on its *effective* value: the incoming one when present,
+    // otherwise the stored date. Sending only one side is rejected, so clearing a promo means
+    // sending both `null` in one request.
+    const windowTouched =
+      updateProductDto.promoStartsAt !== undefined || updateProductDto.promoEndsAt !== undefined;
+    if (windowTouched) {
+      const promoWindow = assertPromoWindow({
+        startsAt:
+          updateProductDto.promoStartsAt !== undefined
+            ? updateProductDto.promoStartsAt
+            : (existing as any).promoStartsAt,
+        endsAt:
+          updateProductDto.promoEndsAt !== undefined
+            ? updateProductDto.promoEndsAt
+            : (existing as any).promoEndsAt,
+      });
+      updateData.promoStartsAt = promoWindow.startsAt;
+      updateData.promoEndsAt = promoWindow.endsAt;
     }
 
     // Validate that updated images are not all empty
@@ -922,6 +1041,16 @@ export class ProductsService {
     }
     if (updateProductDto.published !== undefined && updateProductDto.published !== (existing as any).published) {
       auditedFields.published = { from: (existing as any).published, to: updateProductDto.published };
+    }
+    if (windowTouched) {
+      auditedFields.promoStartsAt = {
+        from: (existing as any).promoStartsAt ?? null,
+        to: updateData.promoStartsAt ?? null,
+      };
+      auditedFields.promoEndsAt = {
+        from: (existing as any).promoEndsAt ?? null,
+        to: updateData.promoEndsAt ?? null,
+      };
     }
     if (Object.keys(auditedFields).length > 0) {
       await this.auditService.record({

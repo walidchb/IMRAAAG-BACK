@@ -31,6 +31,12 @@ import { AppException } from '../../../common/errors/app-exception';
 import { AppErrorCode } from '../../../common/errors/error-codes.enum';
 import { isValidEan13 } from '../../../common/barcode/ean13';
 import {
+  assertPromoWindow,
+  promoState,
+  resolveProductPrice,
+  resolveUnitPrice,
+} from '../../../common/pricing/promo';
+import {
   CreateOptionDto,
   CreateOptionValueDto,
   CreateVariantsDto,
@@ -76,8 +82,13 @@ export interface MatrixRow {
   sku: string | null;
   barcode: string | null;
   priceOverride: number | null;
+  /** Resolved now: the promo price while its window is active, else the regular price. */
   effectivePrice: number;
   compareAtPrice: number | null;
+  promoStartsAt?: Date | null;
+  promoEndsAt?: Date | null;
+  /** none | scheduled | active | expired (vendor management state). */
+  promoState?: 'none' | 'scheduled' | 'active' | 'expired';
   isActive: boolean;
   onHand: number;
   reserved: number;
@@ -95,6 +106,10 @@ export interface VariantMatrix {
   /** Product-level initial (pre-discount) price; the fallback for a variant with no compare-at. */
   productOriginalPrice: number;
   productLowStockThreshold: number | null;
+  /** Vendor management state for the product's promo window. */
+  productPromoStartsAt?: Date | null;
+  productPromoEndsAt?: Date | null;
+  productPromoState?: 'none' | 'scheduled' | 'active' | 'expired';
   options: Array<{
     id: string;
     key: string;
@@ -134,7 +149,12 @@ export interface VariantSummary {
    * which strips it before the response - the public payload keeps only
    * `priceRange.compareAtPrice`. Absent from mocked rows in older specs.
    */
-  variantPrices?: Array<{ priceOverride: number | null; compareAtPrice: number | null }>;
+  variantPrices?: Array<{
+    priceOverride: number | null;
+    compareAtPrice: number | null;
+    promoStartsAt?: Date | string | null;
+    promoEndsAt?: Date | string | null;
+  }>;
 }
 
 /**
@@ -149,6 +169,9 @@ export interface VariantOrderSnapshot {
   priceOverride: number | null;
   /** Compare-at (pre-discount) price at purchase time; absent on mocked rows in older specs. */
   compareAtPrice?: number | null;
+  /** Promo window at snapshot time; used by the charge path to resolve the effective price. */
+  promoStartsAt?: Date | null;
+  promoEndsAt?: Date | null;
   image: string | null;
   isActive: boolean;
   /** Present on live reads; `true` for a soft-deleted variant, which must never be sold. */
@@ -1023,6 +1046,13 @@ export class VariantsService {
             selection.compareAtPrice ?? product.originalPrice,
           );
 
+          // A variant promo window is meaningless on an inherited price: it needs its own
+          // `priceOverride`. Passing `null` for both dates leaves a permanent promo.
+          const promoWindow = assertPromoWindow(
+            { startsAt: selection.promoStartsAt, endsAt: selection.promoEndsAt },
+            { requirePromoPrice: selection.priceOverride == null },
+          );
+
           const variant = new this.variantModel({
             storeId,
             productId: new Types.ObjectId(productId),
@@ -1030,6 +1060,8 @@ export class VariantsService {
             sku: selection.sku?.trim() || null,
             priceOverride: selection.priceOverride ?? null,
             compareAtPrice: selection.compareAtPrice ?? null,
+            promoStartsAt: promoWindow.startsAt,
+            promoEndsAt: promoWindow.endsAt,
             lowStockThreshold: selection.lowStockThreshold ?? null,
             image: selection.image ?? null,
             position: created.length,
@@ -1125,6 +1157,25 @@ export class VariantsService {
     }
     if (dto.priceOverride !== undefined) update.priceOverride = dto.priceOverride;
     if (dto.compareAtPrice !== undefined) update.compareAtPrice = dto.compareAtPrice;
+
+    // Promo window: validate the effective window (incoming, else stored) and require an
+    // effective `priceOverride` while one is present. `null` on both clears it.
+    const windowTouched = dto.promoStartsAt !== undefined || dto.promoEndsAt !== undefined;
+    if (windowTouched) {
+      const effectivePriceOverride =
+        dto.priceOverride !== undefined ? dto.priceOverride : variant.priceOverride;
+      const promoWindow = assertPromoWindow(
+        {
+          startsAt:
+            dto.promoStartsAt !== undefined ? dto.promoStartsAt : variant.promoStartsAt,
+          endsAt: dto.promoEndsAt !== undefined ? dto.promoEndsAt : variant.promoEndsAt,
+        },
+        { requirePromoPrice: effectivePriceOverride == null },
+      );
+      update.promoStartsAt = promoWindow.startsAt;
+      update.promoEndsAt = promoWindow.endsAt;
+    }
+
     if (dto.lowStockThreshold !== undefined) update.lowStockThreshold = dto.lowStockThreshold;
     if (dto.image !== undefined) update.image = dto.image || null;
     if (dto.position !== undefined) update.position = dto.position;
@@ -1299,6 +1350,7 @@ export class VariantsService {
       throw new AppException(AppErrorCode.PRODUCT_NOT_IN_STORE, { productId });
     }
 
+    const now = new Date();
     const options = await this.optionModel
       .find({ productId: new Types.ObjectId(productId), storeId })
       .sort({ position: 1 })
@@ -1343,6 +1395,12 @@ export class VariantsService {
       productPrice: product.price,
       productOriginalPrice: product.originalPrice,
       productLowStockThreshold: productThreshold,
+      productPromoStartsAt: product.promoStartsAt ?? null,
+      productPromoEndsAt: product.promoEndsAt ?? null,
+      productPromoState: promoState(
+        { startsAt: product.promoStartsAt, endsAt: product.promoEndsAt },
+        now,
+      ),
       options: options.map((o) => ({
         id: String(o._id),
         key: o.key,
@@ -1382,8 +1440,14 @@ export class VariantsService {
           sku: v.sku ?? null,
           barcode: v.barcode ?? null,
           priceOverride: v.priceOverride ?? null,
-          effectivePrice: v.priceOverride ?? product.price,
+          effectivePrice: resolveUnitPrice(product, v, now).price,
           compareAtPrice: v.compareAtPrice ?? null,
+          promoStartsAt: v.promoStartsAt ?? null,
+          promoEndsAt: v.promoEndsAt ?? null,
+          promoState: promoState(
+            { startsAt: v.promoStartsAt, endsAt: v.promoEndsAt },
+            now,
+          ),
           isActive: v.isActive,
           onHand,
           reserved,
@@ -1418,7 +1482,7 @@ export class VariantsService {
 async getPublicMatrix(productId: string) {
   const product = await this.productModel
     .findById(productId)
-    .select('_id storeId price published image images')
+    .select('_id storeId price originalPrice promoStartsAt promoEndsAt published image images')
     .lean()
     .exec();
 
@@ -1429,6 +1493,7 @@ async getPublicMatrix(productId: string) {
     return { productId, hasVariants: false, productPrice: 0, options: [], variants: [] };
   }
 
+  const now = new Date();
   const storeId = product.storeId as Types.ObjectId;
   const gallery = this.gallerySet(product);
 
@@ -1473,7 +1538,7 @@ async getPublicMatrix(productId: string) {
   return {
     productId,
     hasVariants: true,
-    productPrice: product.price,
+    productPrice: resolveProductPrice(product, now).price,
     options: options.map((o) => ({
       id: String(o._id),
       key: o.key,
@@ -1493,14 +1558,16 @@ async getPublicMatrix(productId: string) {
       const ids = (idsByVariant.get(String(v._id)) ?? []).sort();
       const balance = balanceByVariant.get(String(v._id));
       const available = Math.max(0, (balance?.onHand ?? 0) - (balance?.reserved ?? 0));
+      const resolved = resolveUnitPrice(product, v, now);
       return {
         variantId: String(v._id),
         combinationKey: v.combinationKey,
         optionValueIds: ids,
         label: this.labelFor(ids, options, this.valuesGrouped(values)),
         priceOverride: v.priceOverride ?? null,
-        effectivePrice: v.priceOverride ?? product.price,
-        compareAtPrice: v.compareAtPrice ?? null,
+        // Resolved price only — no promo dates leak on the customer surface.
+        effectivePrice: resolved.price,
+        compareAtPrice: resolved.compareAtPrice,
         available,
       };
     }),
@@ -1625,6 +1692,8 @@ async getAvailability(productId: string): Promise<{
               $push: {
                 priceOverride: { $ifNull: ['$priceOverride', null] },
                 compareAtPrice: { $ifNull: ['$compareAtPrice', null] },
+                promoStartsAt: { $ifNull: ['$promoStartsAt', null] },
+                promoEndsAt: { $ifNull: ['$promoEndsAt', null] },
               },
             },
           },
@@ -1659,6 +1728,8 @@ async getAvailability(productId: string): Promise<{
           .map((v: any) => ({
             priceOverride: typeof v.priceOverride === 'number' ? v.priceOverride : null,
             compareAtPrice: typeof v.compareAtPrice === 'number' ? v.compareAtPrice : null,
+            promoStartsAt: v.promoStartsAt ?? null,
+            promoEndsAt: v.promoEndsAt ?? null,
           })),
         skus: row.skuValues?.length ? row.skuValues : undefined,
       });
@@ -2500,6 +2571,8 @@ async snapshotsForVariants(
       sku: variant.sku ?? null,
       priceOverride: variant.priceOverride ?? null,
       compareAtPrice: variant.compareAtPrice ?? null,
+      promoStartsAt: variant.promoStartsAt ?? null,
+      promoEndsAt: variant.promoEndsAt ?? null,
       image: variant.image ?? null,
       isActive: !!variant.isActive,
       isDeleted: !!variant.isDeleted,

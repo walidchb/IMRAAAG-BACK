@@ -54,6 +54,17 @@ export class Product {
   price: number;
 
   /**
+   * Optional promo period for `price`. Both null = permanent promo (the historical behaviour).
+   * Half-open `[promoStartsAt, promoEndsAt)`; resolved server-side per request, never stored as
+   * an `isActive` flag. No index in v1 — resolution is CPU-only (`common/pricing/promo.ts`).
+   */
+  @Prop({ type: Date, default: null })
+  promoStartsAt?: Date | null;
+
+  @Prop({ type: Date, default: null })
+  promoEndsAt?: Date | null;
+
+  /**
    * Stock no longer lives on the product. Every product carries a variant matrix and its
    * sellable quantities live in `InventoryBalance` rows reached through the variants
    * (`Product -> Variant -> Inventory`). Simple-search results, order lines and listing

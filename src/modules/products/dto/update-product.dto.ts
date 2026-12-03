@@ -73,6 +73,24 @@ export class UpdateProductDto {
   @Min(0)
   price?: number;
 
+  @ApiPropertyOptional({
+    description:
+      'Start of the promo period for `price` (ISO-8601 with offset). null clears. Both dates or neither.',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsString()
+  promoStartsAt?: string | null;
+
+  @ApiPropertyOptional({
+    description:
+      'End of the promo period (exclusive, ISO-8601 with offset). null clears. Both dates or neither.',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsString()
+  promoEndsAt?: string | null;
+
   @ApiPropertyOptional({ description: 'Low-stock alert threshold for the product' })
   @IsOptional()
   @IsNumber()

@@ -16,6 +16,7 @@ import { ReservationsService } from '../inventory/services/reservations.service'
 import { VariantsService } from '../inventory/services/variants.service';
 import { BoxesService } from '../boxes/boxes.service';
 import { SubscriptionAccessService } from '../subscriptions/subscription-access.service';
+import { PromoCodesService } from '../promo-codes/promo-codes.service';
 import { AppErrorCode } from '../../common/errors/error-codes.enum';
 import { AppException } from '../../common/errors/app-exception';
 import { UpdateOrderDto } from './dto/update-order.dto';
@@ -129,6 +130,7 @@ describe('OrdersService', () => {
   let variantsService: any;
   let boxesService: any;
   let sessions: any[];
+  let promoCodesService: any;
 
   beforeEach(async () => {
     sessions = [];
@@ -211,6 +213,13 @@ describe('OrdersService', () => {
 
     variantsService = {} as any;
 
+    promoCodesService = {
+      resolveForOrder: jest.fn(),
+      claimUsage: jest.fn().mockResolvedValue(undefined),
+      releaseUsage: jest.fn().mockResolvedValue(undefined),
+      preview: jest.fn(),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         OrdersService,
@@ -233,6 +242,7 @@ describe('OrdersService', () => {
         { provide: ReservationsService, useValue: reservationsService },
         { provide: VariantsService, useValue: variantsService },
         { provide: BoxesService, useValue: { resolveForCart: jest.fn().mockResolvedValue({ bundleLines: [], componentLines: [], bundleSnapshots: [], bundlesTotal: 0 }) } },
+        { provide: PromoCodesService, useValue: promoCodesService },
         { provide: AuditService, useValue: { record: jest.fn().mockResolvedValue(undefined) } },
       ],
     }).compile();
@@ -1520,6 +1530,73 @@ describe('OrdersService', () => {
     });
   });
 
+  describe('promo-code usage release (Phase 4)', () => {
+    const promoId = new Types.ObjectId();
+    const promoOrder = (usageState: 'consumed' | 'released' = 'consumed') => ({
+      _id: ORDER_ID,
+      orderNo: 'ORD-1',
+      promo: { promoCodeId: promoId, usageState },
+    });
+
+    it('flips the order latch and decrements only once', async () => {
+      orderModel.findOneAndUpdate.mockReturnValue(query({ ok: 1 }));
+
+      await (service as any).releasePromoForOrder(promoOrder('consumed'));
+
+      expect(orderModel.findOneAndUpdate).toHaveBeenCalledWith(
+        { _id: ORDER_ID, 'promo.usageState': 'consumed' },
+        { $set: expect.objectContaining({ 'promo.usageState': 'released' }) },
+        { new: true, session: undefined },
+      );
+      expect(promoCodesService.releaseUsage).toHaveBeenCalledWith(promoId, undefined);
+    });
+
+    it('never decrements when the latch already moved or there is no promo', async () => {
+      orderModel.findOneAndUpdate.mockReturnValue(query(null));
+
+      await (service as any).releasePromoForOrder(promoOrder('released'));
+      await (service as any).releasePromoForOrder({ _id: ORDER_ID });
+      await (service as any).releasePromoForOrder(promoOrder('consumed'));
+
+      expect(promoCodesService.releaseUsage).not.toHaveBeenCalled();
+    });
+
+    it('remove() releases the use of a deleted promo order', async () => {
+      orderModel.findById.mockReturnValue(query(makeOrder()));
+      orderModel.findOneAndUpdate.mockReturnValue(query(promoOrder()));
+      const release = jest
+        .spyOn(service as any, 'releasePromoForOrder')
+        .mockResolvedValue(undefined);
+
+      await service.remove(String(ORDER_ID), VENDOR_USER);
+
+      expect(release).toHaveBeenCalledWith(expect.objectContaining({ orderNo: 'ORD-1' }));
+    });
+
+    it('locks items/total/shippingFee edits on a promo order', async () => {
+      orderModel.findById.mockReturnValue(
+        query(
+          makeOrder({
+            promo: { promoCodeId: promoId, usageState: 'consumed' },
+          }),
+        ),
+      );
+
+      await expect(
+        service.update(String(ORDER_ID), { items: makeOrder().items } as any),
+      ).rejects.toMatchObject({
+        errorCode: AppErrorCode.INVALID_ORDER_TRANSITION,
+        errorParams: expect.objectContaining({ reason: 'promo_order_locked' }),
+      });
+      await expect(
+        service.update(String(ORDER_ID), { total: 100 } as any),
+      ).rejects.toMatchObject({ errorParams: expect.objectContaining({ reason: 'promo_order_locked' }) });
+      await expect(
+        service.update(String(ORDER_ID), { shippingFee: 0 } as any),
+      ).rejects.toMatchObject({ errorParams: expect.objectContaining({ reason: 'promo_order_locked' }) });
+    });
+  });
+
   describe('create() — advisory availability surfacing (HI-7 b)', () => {
     // `create()` instantiates `new orderModel(doc)`, which the shared plain-object mock cannot
     // do, so this describe builds its own module with a callable model. Placement logic is the
@@ -1623,7 +1700,8 @@ describe('OrdersService', () => {
           { provide: ReservationsService, useValue: reservations },
           { provide: VariantsService, useValue: variantsService },
         { provide: BoxesService, useValue: { resolveForCart: jest.fn().mockResolvedValue({ bundleLines: [], componentLines: [], bundleSnapshots: [], bundlesTotal: 0 }) } },
-          { provide: AuditService, useValue: { record: jest.fn().mockResolvedValue(undefined) } },
+          { provide: PromoCodesService, useValue: { resolveForOrder: jest.fn(), claimUsage: jest.fn().mockResolvedValue(undefined), releaseUsage: jest.fn().mockResolvedValue(undefined), preview: jest.fn() } },
+        { provide: AuditService, useValue: { record: jest.fn().mockResolvedValue(undefined) } },
         ],
       }).compile();
 
@@ -1978,14 +2056,15 @@ describe('OrdersService', () => {
       expect(order.items[0].originalPrice).toBe(150);
     });
 
-    it('writes originalPrice as null (recorded zero discount) when nothing provides a compare-at (D12)', async () => {
+    it('records zero discount when nothing provides a compare-at (D12)', async () => {
       reservations.checkAdvisoryAvailability.mockResolvedValue([]);
 
       const order: any = await service.create(dto());
 
-      // Presence marks a covered line; a `null` value is a recorded zero discount.
+      // Presence marks a covered line; with no regular price the "was" equals the charge,
+      // so analytics records a zero discount.
       expect(order.items[0]).toHaveProperty('originalPrice');
-      expect(order.items[0].originalPrice).toBeNull();
+      expect(order.items[0].originalPrice).toBe(100);
     });
 
     it('refuses a public checkout that reaches an archived product', async () => {
@@ -2151,7 +2230,8 @@ describe('OrdersService', () => {
           { provide: ReservationsService, useValue: reservations },
           { provide: VariantsService, useValue: variantsService },
           { provide: BoxesService, useValue: boxesService },
-          { provide: AuditService, useValue: { record: jest.fn().mockResolvedValue(undefined) } },
+          { provide: PromoCodesService, useValue: { resolveForOrder: jest.fn(), claimUsage: jest.fn().mockResolvedValue(undefined), releaseUsage: jest.fn().mockResolvedValue(undefined), preview: jest.fn() } },
+        { provide: AuditService, useValue: { record: jest.fn().mockResolvedValue(undefined) } },
         ],
       }).compile();
 
@@ -2353,13 +2433,13 @@ describe('OrdersService', () => {
       expect(orderModel.mock.calls[0][0].items[0].originalPrice).toBe(320);
     });
 
-    it('writes originalPrice as null (recorded zero discount) when nothing provides one (D12)', async () => {
+    it('records zero discount when nothing provides a compare-at (D12)', async () => {
       await service.createImmediateSale(posDto(), VENDOR_USER);
 
-      // The field is present-but-null on every new line: that is the coverage marker.
+      // The field is always written; with no regular price it equals the charge.
       const line = orderModel.mock.calls[0][0].items[0];
       expect(line).toHaveProperty('originalPrice');
-      expect(line.originalPrice).toBeNull();
+      expect(line.originalPrice).toBe(250);
     });
 
     it('falls back to a De passage placeholder when no customer is supplied', async () => {
@@ -2709,7 +2789,8 @@ describe('OrdersService', () => {
           },
           { provide: BoxesService, useValue: boxesService },
           { provide: SubscriptionAccessService, useValue: subscriptionAccessService },
-          { provide: AuditService, useValue: { record: jest.fn().mockResolvedValue(undefined) } },
+          { provide: PromoCodesService, useValue: { resolveForOrder: jest.fn(), claimUsage: jest.fn().mockResolvedValue(undefined), releaseUsage: jest.fn().mockResolvedValue(undefined), preview: jest.fn() } },
+        { provide: AuditService, useValue: { record: jest.fn().mockResolvedValue(undefined) } },
         ],
       }).compile();
 

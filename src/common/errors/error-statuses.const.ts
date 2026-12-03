@@ -91,6 +91,7 @@ export const ERROR_HTTP_STATUS: Record<string, number> = {
   [AppErrorCode.PRODUCT_ACCESS_DENIED]: HttpStatus.FORBIDDEN,
   [AppErrorCode.PRODUCT_CANNOT_DELETE_HAS_ORDERS]: HttpStatus.CONFLICT,
   [AppErrorCode.PRODUCT_PRICE_EXCEEDS_ORIGINAL_PRICE]: HttpStatus.BAD_REQUEST,
+  [AppErrorCode.PROMO_PERIOD_INVALID]: HttpStatus.BAD_REQUEST,
   [AppErrorCode.PRODUCT_ARCHIVE_HAS_ACTIVE_ORDERS]: HttpStatus.CONFLICT,
   [AppErrorCode.PRODUCT_ARCHIVED]: HttpStatus.CONFLICT,
   [AppErrorCode.PRODUCT_CONFLICT]: HttpStatus.CONFLICT,
@@ -107,6 +108,21 @@ export const ERROR_HTTP_STATUS: Record<string, number> = {
   [AppErrorCode.BOX_REQUIRED_QUANTITY_UNREACHABLE]: HttpStatus.BAD_REQUEST,
   [AppErrorCode.BOX_CANNOT_DELETE_HAS_ORDERS]: HttpStatus.CONFLICT,
   [AppErrorCode.BOX_CONFLICT]: HttpStatus.CONFLICT,
+
+  // --- Promo Codes (order-level) ---
+  [AppErrorCode.PROMO_CODE_NOT_FOUND]: HttpStatus.NOT_FOUND,
+  [AppErrorCode.PROMO_CODE_DUPLICATE]: HttpStatus.CONFLICT,
+  [AppErrorCode.PROMO_CODE_DISABLED]: HttpStatus.CONFLICT,
+  [AppErrorCode.PROMO_CODE_NOT_STARTED]: HttpStatus.CONFLICT,
+  [AppErrorCode.PROMO_CODE_EXPIRED]: HttpStatus.CONFLICT,
+  [AppErrorCode.PROMO_CODE_USAGE_LIMIT_REACHED]: HttpStatus.CONFLICT,
+  [AppErrorCode.PROMO_CODE_NO_ELIGIBLE_ITEMS]: HttpStatus.CONFLICT,
+  [AppErrorCode.PROMO_CODE_INVALID]: HttpStatus.BAD_REQUEST,
+  [AppErrorCode.PROMO_CODE_PERIOD_INVALID]: HttpStatus.BAD_REQUEST,
+  [AppErrorCode.PROMO_CODE_DISCOUNT_INVALID]: HttpStatus.BAD_REQUEST,
+  [AppErrorCode.PROMO_CODE_USAGE_LIMIT_BELOW_USED]: HttpStatus.BAD_REQUEST,
+  [AppErrorCode.PROMO_CODE_PRODUCT_INVALID]: HttpStatus.BAD_REQUEST,
+  [AppErrorCode.PROMO_CODE_NOT_SUPPORTED]: HttpStatus.BAD_REQUEST,
 
   // --- Category ---
   [AppErrorCode.CATEGORY_NOT_FOUND]: HttpStatus.NOT_FOUND,

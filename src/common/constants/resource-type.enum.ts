@@ -4,5 +4,6 @@ export enum ResourceType {
   PRODUCT = 'PRODUCT',
   CATEGORY = 'CATEGORY',
   SUBCATEGORY = 'SUBCATEGORY',
-  ORDER = 'ORDER'
+  ORDER = 'ORDER',
+  PROMO_CODE = 'PROMO_CODE'
 }
