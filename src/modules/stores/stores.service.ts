@@ -672,10 +672,24 @@ export class StoresService {
       .select('_id')
       .lean()
       .exec();
-    const id = store ? (store._id as Types.ObjectId) : null;
-    this.storeIdByEmailCache.set(key, { id, at: Date.now() });
-    return id;
-  }
+      const id = store ? (store._id as Types.ObjectId) : null;
+      this.storeIdByEmailCache.set(key, { id, at: Date.now() });
+      return id;
+    }
+
+    /**
+     * Drops the per-process email→store cache after a destructive admin operation. This is
+     * deliberately best-effort and per-instance; other API instances still expire within the
+     * 60 s TTL, which is the documented multi-instance limitation.
+     */
+    invalidateStoreCaches(email?: string | null): void {
+      if (email) {
+        this.storeIdByEmailCache.delete(email.trim().toLowerCase());
+        return;
+      }
+      this.storeIdByEmailCache.clear();
+    }
+
 
   async update(id: string, updateStoreDto: UpdateStoreDto): Promise<Store> {
     const existing = await this.storeModel.findById(id).exec();
@@ -738,6 +752,63 @@ export class StoresService {
     }
 
     return updated;
+  }
+
+  /**
+   * Persists the dedicated Boxes category card image produced by
+   * `UploadService.uploadStoreBoxesCategoryImage()`. This is the only writer of the field:
+   * `UpdateStoreDto`/`CreateStoreDto` never carry it, so a normal store edit cannot clear or
+   * overwrite it with an arbitrary URL.
+   *
+   * The old asset is removed only when it lives under this store's own
+   * `store/<storeId>/stores/boxes-category/` prefix - never a logo, cover, product, or another
+   * store's object. Cleanup is best-effort and never fails a successful update.
+   */
+  async setBoxesCategoryImage(
+    storeId: string,
+    uploaded: { url: string; key: string },
+  ): Promise<{ url: string; key: string }> {
+    const expectedPrefix = `store/${storeId}/stores/boxes-category/`;
+    if (!uploaded.key.startsWith(expectedPrefix)) {
+      throw new AppException(AppErrorCode.UPLOAD_KEY_FORBIDDEN, { key: uploaded.key });
+    }
+
+    const existing = await this.storeModel.findById(storeId).exec();
+    if (!existing) {
+      await this.uploadService.deleteFile(uploaded.key).catch(() => undefined);
+      throw new AppException(AppErrorCode.STORE_NOT_FOUND, { id: storeId });
+    }
+
+    let updated: Store | null;
+    try {
+      updated = await this.storeModel
+        .findByIdAndUpdate(
+          storeId,
+          { $set: { boxesCategoryImage: uploaded.url } },
+          { returnDocument: 'after' },
+        )
+        .exec();
+    } catch (error) {
+      await this.uploadService.deleteFile(uploaded.key).catch(() => undefined);
+      throw error;
+    }
+
+    if (!updated) {
+      await this.uploadService.deleteFile(uploaded.key).catch(() => undefined);
+      throw new AppException(AppErrorCode.STORE_NOT_FOUND, { id: storeId });
+    }
+
+    const oldUrl = existing.boxesCategoryImage;
+    if (oldUrl && oldUrl !== uploaded.url) {
+      const oldKey = this.uploadService.extractKeyFromUrl(oldUrl);
+      if (oldKey?.startsWith(expectedPrefix)) {
+        await this.uploadService.deleteFile(oldKey).catch((err) =>
+          this.logger.warn(`Failed to delete old Boxes category image: ${err.message}`),
+        );
+      }
+    }
+
+    return uploaded;
   }
 
   /**
@@ -948,7 +1019,7 @@ export class StoresService {
     return this.storeModel
       .find(filter)
       .select(
-        '_id storeName storeSlug subdomain description storeLogo coverImage tagline wilaya commune streetAddress googleMapsUrl address contactEmail contactPhone contactPhones categories socialMedia status ownerStatus adminStatus totalProducts totalOrders createdAt',
+        '_id storeName storeSlug subdomain description storeLogo coverImage boxesCategoryImage tagline wilaya commune streetAddress googleMapsUrl address contactEmail contactPhone contactPhones categories socialMedia status ownerStatus adminStatus totalProducts totalOrders createdAt',
       )
       .sort({ createdAt: -1 })
       .limit(50)
@@ -1006,7 +1077,7 @@ export class StoresService {
     }
 
     // Clean up store images from R2
-    const imageKeys = [result.storeLogo, result.coverImage]
+    const imageKeys = [result.storeLogo, result.coverImage, result.boxesCategoryImage ?? '']
       .map((u) => this.uploadService.extractKeyFromUrl(u))
       .filter(Boolean) as string[];
     if (imageKeys.length > 0) {

@@ -7,6 +7,8 @@ import {
   PutObjectCommand,
   DeleteObjectCommand,
   GetObjectCommand,
+  ListObjectsV2Command,
+  DeleteObjectsCommand,
 } from '@aws-sdk/client-s3';
 import { randomUUID } from 'crypto';
 import { Readable } from 'node:stream';
@@ -34,6 +36,11 @@ export type UploadResult = {
 };
 
 export type MultiUploadResult = UploadResult[];
+
+export interface ObjectDeleteResult {
+  deleted: number;
+  failed: Array<{ key: string; error: string }>;
+}
 
 @Injectable()
 export class UploadService {
@@ -120,6 +127,20 @@ export class UploadService {
     const variants = IMAGE_CONFIG.variants.storeCover;
     const maxWidth = IMAGE_CONFIG.maxWidths.storeCover;
     return this.processUpload(file, folder, variants, maxWidth, scope);
+  }
+
+  /**
+   * One 800px WebP for the synthetic Boxes category card. Like category and box assets,
+   * no derivatives are generated; the thumbnail/medium/large fields fall back to the main URL.
+   */
+  async uploadStoreBoxesCategoryImage(
+    file: Express.Multer.File,
+    scope: string,
+  ): Promise<UploadResult> {
+    this.validateFile(file);
+    const folder = IMAGE_CONFIG.folders.storeBoxesCategory;
+    const maxWidth = IMAGE_CONFIG.maxWidths.storeBoxesCategory;
+    return this.processUpload(file, folder, [], maxWidth, scope);
   }
 
   /**
@@ -378,6 +399,95 @@ export class UploadService {
     await Promise.all(keys.map((key) => this.deleteFile(key).catch((err) => {
       this.logger.warn(`Failed to delete ${key}: ${err.message}`);
     })));
+  }
+
+  /**
+   * Lists every object key under a prefix, following `ContinuationToken` until the listing is
+   * exhausted. Used by the seller purge to prove that a store namespace is empty.
+   */
+  async listObjectKeysByPrefix(prefix: string): Promise<string[]> {
+    const keys: string[] = [];
+    let continuationToken: string | undefined;
+
+    do {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 30000);
+      try {
+        const response = await this.s3.send(
+          new ListObjectsV2Command({
+            Bucket: this.bucket,
+            Prefix: prefix,
+            MaxKeys: 1000,
+            ContinuationToken: continuationToken,
+          }),
+          { abortSignal: controller.signal },
+        );
+
+        for (const object of response.Contents ?? []) {
+          if (object.Key) keys.push(object.Key);
+        }
+        continuationToken = response.IsTruncated
+          ? response.NextContinuationToken
+          : undefined;
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    } while (continuationToken);
+
+    return keys;
+  }
+
+  /**
+   * Batch delete in groups of ≤1000. Failures are returned, not swallowed, so the caller can
+   * keep the deletion job pending and retry instead of pretending the namespace is clean.
+   */
+  async deleteObjects(keys: string[]): Promise<ObjectDeleteResult> {
+    const uniqueKeys = Array.from(new Set(keys.filter((key) => Boolean(key))));
+    let deleted = 0;
+    const failed: Array<{ key: string; error: string }> = [];
+
+    for (let index = 0; index < uniqueKeys.length; index += 1000) {
+      const batch = uniqueKeys.slice(index, index + 1000);
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 30000);
+
+      try {
+        const response = await this.s3.send(
+          new DeleteObjectsCommand({
+            Bucket: this.bucket,
+            Delete: {
+              Objects: batch.map((key) => ({ Key: key })),
+              Quiet: true,
+            },
+          }),
+          { abortSignal: controller.signal },
+        );
+
+        const errors = response.Errors ?? [];
+        for (const error of errors) {
+          if (error.Key) {
+            failed.push({
+              key: error.Key,
+              error: error.Message || error.Code || 'delete_failed',
+            });
+          }
+        }
+        deleted += batch.length - errors.length;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        for (const key of batch) failed.push({ key, error: message });
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    }
+
+    return { deleted, failed };
+  }
+
+  async deleteObjectsByPrefix(prefix: string): Promise<ObjectDeleteResult> {
+    const keys = await this.listObjectKeysByPrefix(prefix);
+    if (keys.length === 0) return { deleted: 0, failed: [] };
+    return this.deleteObjects(keys);
   }
 
   async deleteProductImages(mainKey: string): Promise<void> {

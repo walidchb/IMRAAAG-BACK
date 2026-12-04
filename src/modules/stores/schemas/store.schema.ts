@@ -47,6 +47,13 @@ export class Store {
   @Prop()
   coverImage: string;
 
+  /**
+   * Optional custom image for the synthetic Boxes category card on the public storefront.
+   * Null/absent means the original gradient + Package icon design remains.
+   */
+  @Prop({ type: String, default: null })
+  boxesCategoryImage?: string | null;
+
   @Prop()
   contactEmail: string;
 

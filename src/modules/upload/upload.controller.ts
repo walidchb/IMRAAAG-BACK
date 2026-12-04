@@ -117,6 +117,20 @@ export class UploadController {
     return this.uploadService.uploadStoreCover(file, await this.scopeFor(req));
   }
 
+  @Post('store-boxes-category-image')
+  @Roles(Role.VENDOR)
+  @RequirePermissions(StorePermission.STORE_UPDATE)
+  @HttpCode(HttpStatus.OK)
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: IMAGE_CONFIG.maxFileSize } }))
+  @ApiOperation({ summary: 'Upload and persist the storefront Boxes category image' })
+  @ApiConsumes('multipart/form-data')
+  async uploadStoreBoxesCategoryImage(@UploadedFile() file: Express.Multer.File, @Req() req: any) {
+    if (!file) throw new AppException(AppErrorCode.UPLOAD_NO_FILE_PROVIDED);
+    const storeId = await this.scopeFor(req);
+    const uploaded = await this.uploadService.uploadStoreBoxesCategoryImage(file, storeId);
+    return this.storesService.setBoxesCategoryImage(storeId, uploaded);
+  }
+
   @Post('category-image')
   @RequirePermissions(StorePermission.PRODUCTS_CATEGORIES_MANAGE)
   @HttpCode(HttpStatus.OK)

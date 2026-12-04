@@ -40,6 +40,7 @@ const PUBLIC_STORE_FIELDS = [
   'description',
   'storeLogo',
   'coverImage',
+  'boxesCategoryImage',
   'contactEmail',
   'contactPhone',
   'contactPhones',

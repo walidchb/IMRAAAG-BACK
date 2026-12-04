@@ -42,6 +42,14 @@ export const AppErrorCode = {
   ADMIN_LAST_ACTIVE: 'ADMIN_LAST_ACTIVE',
   ADMIN_ORIGIN_REJECTED: 'ADMIN_ORIGIN_REJECTED',
   ADMIN_INVALID_STATUS: 'ADMIN_INVALID_STATUS',
+  /** The typed confirmation does not match the seller's email. */
+  SELLER_DELETE_CONFIRMATION_MISMATCH: 'SELLER_DELETE_CONFIRMATION_MISMATCH',
+  /** Another deletion for the same seller is already running (or a job is stale/locked). */
+  SELLER_DELETE_IN_PROGRESS: 'SELLER_DELETE_IN_PROGRESS',
+  /** A retryable database cascade failure; the seller stays frozen. */
+  SELLER_DELETE_FAILED: 'SELLER_DELETE_FAILED',
+  /** The database purge finished but R2 cleanup did not; retry the same request. */
+  SELLER_DELETE_STORAGE_PENDING: 'SELLER_DELETE_STORAGE_PENDING',
 
   // ─── Team management ───
   TEAM_MEMBER_NOT_FOUND: 'TEAM_MEMBER_NOT_FOUND',

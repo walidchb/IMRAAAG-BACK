@@ -487,4 +487,109 @@ describe('StoresService', () => {
       expect(update.$inc).not.toHaveProperty('totalOrders');
     });
   });
+
+  describe('setBoxesCategoryImage - dedicated-store-prefix persistence', () => {
+    const storeId = new Types.ObjectId().toString();
+    const prefix = `store/${storeId}/stores/boxes-category/`;
+    const upload = (name: string) => ({
+      url: `https://cdn.test/${prefix}${name}.webp`,
+      key: `${prefix}${name}.webp`,
+    });
+
+    let uploadService: any;
+    beforeEach(() => {
+      uploadService = (service as any).uploadService;
+      uploadService.deleteFile = jest.fn().mockResolvedValue(undefined);
+      uploadService.extractKeyFromUrl = jest
+        .fn()
+        .mockImplementation((url: string) => (url ? url.replace('https://cdn.test/', '') : null));
+    });
+
+    it('persists the uploaded URL and returns the upload result', async () => {
+      const store = activeStore({ boxesCategoryImage: null });
+      storeModel.findById = jest.fn().mockReturnValue(query(store));
+      storeModel.findByIdAndUpdate = jest.fn().mockReturnValue(query({ ...store }));
+      const file = upload('new');
+
+      const result = await service.setBoxesCategoryImage(storeId, file);
+
+      expect(result).toBe(file);
+      expect(storeModel.findByIdAndUpdate).toHaveBeenCalledWith(
+        storeId,
+        { $set: { boxesCategoryImage: file.url } },
+        { returnDocument: 'after' },
+      );
+      expect(uploadService.deleteFile).not.toHaveBeenCalled();
+    });
+
+    it('deletes the previous dedicated-folder asset after a successful replacement', async () => {
+      const old = upload('old');
+      const store = activeStore({ boxesCategoryImage: old.url });
+      storeModel.findById = jest.fn().mockReturnValue(query(store));
+      storeModel.findByIdAndUpdate = jest.fn().mockReturnValue(query({ ...store }));
+
+      await service.setBoxesCategoryImage(storeId, upload('new'));
+
+      expect(uploadService.deleteFile).toHaveBeenCalledWith(old.key);
+    });
+
+    it('never deletes a logo, cover, external or foreign-folder asset', async () => {
+      const external = 'https://other-cdn.test/some/logo.webp';
+      const foreign = `https://cdn.test/store/${new Types.ObjectId().toString()}/stores/boxes-category/x.webp`;
+      const logo = `https://cdn.test/store/${storeId}/stores/logos/logo.webp`;
+
+      for (const oldUrl of [external, foreign, logo]) {
+        uploadService.deleteFile.mockClear();
+        const store = activeStore({ boxesCategoryImage: oldUrl });
+        storeModel.findById = jest.fn().mockReturnValue(query(store));
+        storeModel.findByIdAndUpdate = jest.fn().mockReturnValue(query({ ...store }));
+
+        await service.setBoxesCategoryImage(storeId, upload('new'));
+
+        expect(uploadService.deleteFile).not.toHaveBeenCalled();
+      }
+    });
+
+    it('refuses a key outside the dedicated prefix without writing', async () => {
+      storeModel.findById = jest.fn();
+      storeModel.findByIdAndUpdate = jest.fn();
+
+      await expect(
+        service.setBoxesCategoryImage(storeId, {
+          url: 'https://cdn.test/x.webp',
+          key: `store/${storeId}/stores/logos/x.webp`,
+        }),
+      ).rejects.toMatchObject({ errorCode: AppErrorCode.UPLOAD_KEY_FORBIDDEN });
+
+      expect(storeModel.findByIdAndUpdate).not.toHaveBeenCalled();
+    });
+
+    it('deletes the new key when the DB write fails and rethrows', async () => {
+      const file = upload('new');
+      const store = activeStore({ boxesCategoryImage: null });
+      storeModel.findById = jest.fn().mockReturnValue(query(store));
+      storeModel.findByIdAndUpdate = jest.fn().mockReturnValue({
+        exec: jest.fn().mockRejectedValue(new Error('db down')),
+      });
+
+      await expect(service.setBoxesCategoryImage(storeId, file)).rejects.toThrow('db down');
+
+      expect(uploadService.deleteFile).toHaveBeenCalledWith(file.key);
+    });
+
+    it('normal update() never includes boxesCategoryImage', async () => {
+      const store = activeStore({ boxesCategoryImage: 'https://cdn.test/keep.webp' });
+      storeModel.findById = jest.fn().mockReturnValue(query(store));
+      storeModel.findByIdAndUpdate = jest.fn().mockReturnValue(query({ ...store }));
+
+      await service.update(storeId, {
+        storeName: 'Renamed',
+        description: 'New description',
+      } as any);
+
+      expect(storeModel.findByIdAndUpdate.mock.calls[0][1]).not.toHaveProperty(
+        'boxesCategoryImage',
+      );
+    });
+  });
 });

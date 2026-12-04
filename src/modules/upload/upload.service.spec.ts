@@ -71,6 +71,29 @@ describe('UploadService image pipeline', () => {
     expect(metadata.width).toBe(IMAGE_CONFIG.maxWidths.box);
   });
 
+  it('writes the Boxes category image under the dedicated store folder at max width 800', async () => {
+    const source = await sharp({
+      create: { width: 1600, height: 900, channels: 3, background: '#00ff00' },
+    })
+      .jpeg()
+      .toBuffer();
+
+    const service = makeService();
+    const result = await service.uploadStoreBoxesCategoryImage(file(source), storeId);
+
+    expect(result.key).toMatch(
+      new RegExp(`^store/${storeId}/stores/boxes-category/[0-9a-f-]+\\.webp$`),
+    );
+
+    const upload = (service as any).uploadToR2 as jest.Mock;
+    expect(upload).toHaveBeenCalledTimes(1);
+    const [, buffer] = upload.mock.calls[0];
+    const metadata = await sharp(buffer).metadata();
+    expect(metadata.format).toBe('webp');
+    expect(metadata.width).toBe(IMAGE_CONFIG.maxWidths.storeBoxesCategory);
+    expect(IMAGE_CONFIG.maxWidths.storeBoxesCategory).toBe(800);
+  });
+
   it('rejects corrupt/unsupported bytes with UPLOAD_INVALID_FILE_TYPE and writes nothing', async () => {
     const corrupt = Buffer.from('this is not an image', 'utf8');
     const service = makeService();
