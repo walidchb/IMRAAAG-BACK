@@ -105,4 +105,26 @@ describe('rankProducts', () => {
     expect(result.items).toHaveLength(2);
     expect(result.items.map((row) => row.productId)).toEqual(['product-a', 'product-b']);
   });
+
+  it('slices the ranked set by offset for pagination while keeping the full total', () => {
+    const result = rankProducts(
+      [
+        line({ productId: 'product-a', quantity: 3 }),
+        line({ productId: 'product-b', quantity: 2 }),
+        line({ productId: 'product-c', quantity: 1 }),
+      ],
+      { metric: 'units', limit: 2, offset: 2 },
+    );
+    expect(result.total).toBe(3);
+    expect(result.items.map((row) => row.productId)).toEqual(['product-c']);
+  });
+
+  it('returns an empty page when the offset is past the end', () => {
+    const result = rankProducts(
+      [line({ productId: 'product-a', quantity: 1 })],
+      { metric: 'units', limit: 10, offset: 10 },
+    );
+    expect(result.total).toBe(1);
+    expect(result.items).toEqual([]);
+  });
 });

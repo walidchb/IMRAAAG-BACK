@@ -8,12 +8,12 @@ import {
 import { AnalyticsRangeQueryDto } from './analytics-query.dto';
 
 /**
- * Shared range query plus the top-products limit. The inherited `metric` already accepts
+ * Shared range query plus the product-sales page. The inherited `metric` already accepts
  * sales|orders|units; `products()` defaults it to `units`.
  */
 export class AnalyticsProductsQueryDto extends AnalyticsRangeQueryDto {
   @ApiPropertyOptional({
-    description: 'Number of top products to return (1–50).',
+    description: 'Page size (1–50).',
     default: ANALYTICS_TOP_PRODUCTS_DEFAULT_LIMIT,
   })
   @IsOptional()
@@ -22,4 +22,11 @@ export class AnalyticsProductsQueryDto extends AnalyticsRangeQueryDto {
   @Min(1)
   @Max(ANALYTICS_TOP_PRODUCTS_MAX_LIMIT)
   limit?: number;
+
+  @ApiPropertyOptional({ description: '1-based page number.', default: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
 }

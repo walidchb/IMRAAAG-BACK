@@ -96,13 +96,14 @@ export const ACTIONABLE_STATUSES: string[] = [
 export const PROCESSING_EXCLUDED_SOURCES: string[] = [OrderSource.POS];
 
 /**
- * Top-products ranking vocabulary. `orders` is accepted by the API for completeness, while the
+ * Product-sales ranking vocabulary. `orders` is accepted by the API for completeness, while the
  * dashboard UI only exposes `units` and `sales`.
  */
 export const ANALYTICS_PRODUCT_METRICS = ['units', 'sales', 'orders'] as const;
 export type AnalyticsProductMetric = (typeof ANALYTICS_PRODUCT_METRICS)[number];
 export const ANALYTICS_DEFAULT_PRODUCT_METRIC: AnalyticsProductMetric = 'units';
-export const ANALYTICS_TOP_PRODUCTS_DEFAULT_LIMIT = 5;
+/** Default page size for the paginated "products sold" list. */
+export const ANALYTICS_TOP_PRODUCTS_DEFAULT_LIMIT = 10;
 export const ANALYTICS_TOP_PRODUCTS_MAX_LIMIT = 50;
 
 /** Ordered stages of the COD order-performance funnel. */

@@ -93,6 +93,14 @@ export class Product {
   @Prop({ default: false })
   published: boolean;
 
+  /**
+   * Product-level opt-in: when true, a customer may CREATE a direct product-detail order even if
+   * the selected variant has zero available stock. Confirmation still requires real stock
+   * (reservation at `confirmed`). Ignored by cart/Box/POS/manual flows.
+   */
+  @Prop({ type: Boolean, default: false })
+  allowOrdersWhenOutOfStock: boolean;
+
   /** Reversible hide. Archived products are excluded from vendor management and the public catalog. */
   @Prop({ type: Boolean, default: false })
   isArchived: boolean;

@@ -118,4 +118,13 @@ export class UpdateProductDto {
   @IsOptional()
   @IsBoolean()
   published?: boolean;
+
+  @ApiPropertyOptional({
+    default: false,
+    description:
+      'Allow customers to place (but not confirm) a direct product-detail order when the selected variant is out of stock. Cart/Box orders are unaffected.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  allowOrdersWhenOutOfStock?: boolean;
 }

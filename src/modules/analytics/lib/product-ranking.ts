@@ -1,11 +1,12 @@
 import type { AnalyticsProductMetric } from '../constants/analytics.constants';
 
 /**
- * Top-products ranking (decisions D-P3–D-P8).
+ * Product-sales ranking (decisions D-P3–D-P8).
  *
  * Pure grouping so the aggregation stays a thin read: each sales-eligible standalone line
  * contributes its quantity and charged value once, variants roll up to their parent product, and
- * "orders" counts distinct orders rather than lines.
+ * "orders" counts distinct orders rather than lines. The full set is ranked, then the requested
+ * page (`offset` + `limit`) is sliced while `total` always reports every distinct product sold.
  */
 
 export interface ProductSalesLine {
@@ -29,6 +30,8 @@ export interface RankedProduct {
 export interface RankProductsOptions {
   metric: AnalyticsProductMetric;
   limit: number;
+  /** Zero-based index of the first row to return (pagination); defaults to 0. */
+  offset?: number;
 }
 
 interface ProductAccumulator {
@@ -102,5 +105,6 @@ export function rankProducts(
 
   const total = items.length;
   const limit = Math.max(0, options.limit);
-  return { items: items.slice(0, limit), total };
+  const offset = Math.max(0, options.offset ?? 0);
+  return { items: items.slice(offset, offset + limit), total };
 }

@@ -619,6 +619,39 @@ export class OrdersService {
   }
 
   /**
+   * Direct storefront (product-detail) order stock gate.
+   *
+   * Only a *true* zero-stock line is refused when the line's product has not opted in to
+   * out-of-stock ordering. A positive partial shortfall keeps the historical advisory
+   * behaviour (never blocks — the storefront normally caps quantity to availability).
+   * Creation is non-reserving either way; confirmation remains the sole reserve point.
+   */
+  private async assertDirectOrderStock(
+    items: Array<{ productId?: string; variantId?: string; quantity: number; sku?: string }>,
+    productMap: Map<string, { allowOrdersWhenOutOfStock?: boolean }>,
+    snapshots: Map<string, { productId?: string }>,
+  ): Promise<void> {
+    const variantIds = items.map((i) => i.variantId).filter((id): id is string => !!id);
+    if (variantIds.length === 0) return;
+    const availableByVariant = await this.reservationsService.getAvailabilityForVariants(variantIds);
+
+    for (const item of items) {
+      if (!item.variantId) continue;
+      const available = availableByVariant.get(item.variantId) ?? 0;
+      if (available > 0) continue;
+      const productId = item.productId ?? snapshots.get(item.variantId)?.productId;
+      const allow = !!(productId && productMap.get(String(productId))?.allowOrdersWhenOutOfStock === true);
+      if (allow) continue; // opted in → creation allowed; confirmation still gates stock
+      throw new AppException(AppErrorCode.INSUFFICIENT_STOCK, {
+        variantId: item.variantId,
+        sku: item.sku ?? null,
+        available,
+        requested: item.quantity,
+      });
+    }
+  }
+
+  /**
    * Shared order-creation core.
    *
    * `legacy` is the direct/vendor checkout exactly as it has always behaved (advisory stock,
@@ -724,7 +757,7 @@ export class OrdersService {
     const products = productLookupIds.length > 0
       ? await this.productModel
           .find({ _id: { $in: productLookupIds } })
-          .select('price weight originalPrice promoStartsAt promoEndsAt published isArchived')
+          .select('price weight originalPrice promoStartsAt promoEndsAt published isArchived allowOrdersWhenOutOfStock')
           .lean()
           .exec()
       : [];
@@ -754,6 +787,7 @@ export class OrdersService {
         originalPrice: number | null;
         promoStartsAt?: Date | null;
         promoEndsAt?: Date | null;
+        allowOrdersWhenOutOfStock?: boolean;
       }
     >();
     for (const p of products) {
@@ -763,6 +797,7 @@ export class OrdersService {
         originalPrice: (p as any).originalPrice ?? null,
         promoStartsAt: (p as any).promoStartsAt ?? null,
         promoEndsAt: (p as any).promoEndsAt ?? null,
+        allowOrdersWhenOutOfStock: (p as any).allowOrdersWhenOutOfStock === true,
       });
     }
 
@@ -934,6 +969,12 @@ export class OrdersService {
     // the storefront path and its contract is untouched.
     if (user) {
       await this.reservationsService.assertLinesInStock(items);
+    }
+
+    // Direct storefront order only. Cart is strict upstream; vendor (`user`) and POS are untouched.
+    // Creation may proceed out of stock when the product opted in; confirmation still gates stock.
+    if (!user && !isCart) {
+      await this.assertDirectOrderStock(items, productMap, snapshots);
     }
 
     // Storefront shipping is resolved from the store's fee table; a vendor's manual order keeps

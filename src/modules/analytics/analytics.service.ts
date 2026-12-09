@@ -438,7 +438,13 @@ export interface AnalyticsTopProductsResponse {
   channel: AnalyticsChannel;
   currency: 'DZD';
   metric: AnalyticsProductMetric;
+  /** Page size for this response. */
   limit: number;
+  /** 1-based page number. */
+  page: number;
+  /** Total number of pages for the current page size. */
+  totalPages: number;
+  /** Total number of distinct products sold in the window. */
   total: number;
   items: AnalyticsTopProductItem[];
 }
@@ -905,7 +911,7 @@ export class AnalyticsService {
     );
   }
 
-  /** GET /analytics/products — the top-N products by units or sales value (D-P1–D-P11). */
+  /** GET /analytics/products — every product sold, ranked by units or sales value (D-P1–D-P11). */
   async products(
     scope: StoreScope,
     query: AnalyticsProductsQueryDto,
@@ -914,10 +920,13 @@ export class AnalyticsService {
     const channel = this.channel(query);
     const metric = (query.metric as AnalyticsProductMetric) ?? ANALYTICS_DEFAULT_PRODUCT_METRIC;
     const limit = query.limit ?? ANALYTICS_TOP_PRODUCTS_DEFAULT_LIMIT;
+    const page = query.page ?? 1;
+    const offset = (page - 1) * limit;
 
     const lines = await this.fetchProductSalesLines(scope, range, channel);
     const resolved = await this.resolveProductIds(scope, lines);
-    const ranked = rankProducts(resolved, { metric, limit });
+    const ranked = rankProducts(resolved, { metric, limit, offset });
+    const totalPages = Math.max(1, Math.ceil(ranked.total / limit));
 
     const productIds = ranked.items
       .map((row) => row.productId)
@@ -943,6 +952,8 @@ export class AnalyticsService {
       currency: 'DZD',
       metric,
       limit,
+      page,
+      totalPages,
       total: ranked.total,
       items: ranked.items.map((row) => {
         const product: any = byId.get(row.productId);
