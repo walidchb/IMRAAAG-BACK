@@ -7,6 +7,7 @@ import { TrackingService } from './tracking.service';
 import { TrackingConfig } from './schemas/tracking-config.schema';
 import { UpdateTrackingConfigDto } from './dto/tracking-config.dto';
 import { Store, StoreDocument } from '../stores/schemas/store.schema';
+import { AppErrorCode } from '../../common/errors/error-codes.enum';
 
 /**
  * First spec for the tracking module (PLAN_PIXELS_MODULE.md Phase 7).
@@ -172,9 +173,57 @@ describe('TrackingService', () => {
 
       await service.updateConfig(storeA, { metaPixelId: '333333' });
 
-      const [, , options] = configModel.findOneAndUpdate.mock.calls[0];
+      const [, update, options] = configModel.findOneAndUpdate.mock.calls[0];
       expect(options.upsert).toBe(true);
       expect(options.setDefaultsOnInsert).toBe(true);
+      // A fresh row must carry vendorEmail: `vendorEmail_1` is unique and non-sparse, so
+      // a second row missing it collides with any earlier one (E11000 -> 500).
+      expect(update.$set.vendorEmail).toBe(EMAIL_A);
+    });
+
+    it('recovers from a concurrent insert that wins the unique-index race', async () => {
+      configModel.findOne
+        .mockReturnValueOnce(makeQuery(null))
+        .mockReturnValueOnce(makeQuery(null))
+        .mockReturnValueOnce(makeQuery({ storeId: STORE_A }));
+      configModel.findOneAndUpdate
+        .mockReturnValueOnce({
+          exec: jest.fn().mockRejectedValue(Object.assign(new Error('E11000'), { code: 11000 })),
+        })
+        .mockReturnValueOnce(makeQuery({ storeId: STORE_A, metaPixelId: '777777' }));
+
+      const view = await service.updateConfig(storeA, { metaPixelId: '777777' });
+
+      expect(view.metaPixelId).toBe('777777');
+      const [, update, options] = configModel.findOneAndUpdate.mock.calls[1];
+      expect(options.upsert).toBeUndefined();
+      expect(update.$set.vendorEmail).toBe(EMAIL_A);
+    });
+
+    it('turns an unrecoverable duplicate key into a conflict instead of a 500', async () => {
+      configModel.findOne
+        .mockReturnValueOnce(makeQuery(null))
+        .mockReturnValueOnce(makeQuery(null))
+        .mockReturnValueOnce(makeQuery(null));
+      configModel.findOneAndUpdate.mockReturnValueOnce({
+        exec: jest.fn().mockRejectedValue(Object.assign(new Error('E11000'), { code: 11000 })),
+      });
+
+      await expect(service.updateConfig(storeA, { metaPixelId: '888888' })).rejects.toMatchObject({
+        errorCode: AppErrorCode.TRACKING_CONFIG_CONFLICT,
+      });
+    });
+
+    it('rethrows a non-duplicate write error unchanged', async () => {
+      configModel.findOne
+        .mockReturnValueOnce(makeQuery(null))
+        .mockReturnValueOnce(makeQuery(null));
+      const boom = new Error('network down');
+      configModel.findOneAndUpdate.mockReturnValueOnce({
+        exec: jest.fn().mockRejectedValue(boom),
+      });
+
+      await expect(service.updateConfig(storeA, { metaPixelId: '999999' })).rejects.toBe(boom);
     });
 
     /**

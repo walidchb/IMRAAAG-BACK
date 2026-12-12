@@ -230,6 +230,7 @@ export const ERROR_HTTP_STATUS: Record<string, number> = {
 
   // --- Tracking ---
   [AppErrorCode.TRACKING_CONFIG_NOT_FOUND]: HttpStatus.NOT_FOUND,
+  [AppErrorCode.TRACKING_CONFIG_CONFLICT]: HttpStatus.CONFLICT,
 
   // --- Audit ---
   [AppErrorCode.AUDIT_ACTION_NOT_FOUND]: HttpStatus.NOT_FOUND,

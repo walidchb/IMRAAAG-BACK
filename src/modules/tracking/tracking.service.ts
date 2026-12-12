@@ -5,6 +5,8 @@ import { TrackingConfig, TrackingConfigDocument } from './schemas/tracking-confi
 import { UpdateTrackingConfigDto } from './dto/tracking-config.dto';
 import { StoreDocument } from '../stores/schemas/store.schema';
 import { Store } from '../stores/schemas/store.schema';
+import { AppException } from '../../common/errors/app-exception';
+import { AppErrorCode } from '../../common/errors/error-codes.enum';
 
 /**
  * Shape returned to every caller. Deliberately excludes `vendorEmail` and the mongoose
@@ -97,32 +99,53 @@ export class TrackingService {
       },
     };
 
-    // M18 shim while storeId migration Phase 5 is blocked: refresh the legacy
-    // `vendorEmail` on the row so the unique index stays satisfied. Remove both the
-    // index and this write when Phase 5 lands (the field is still declared on the
-    // schema for that window). Pull the raw document from the model so the shim has
-    // the real stored `vendorEmail` even though the public path projects it out.
-    //
-    // The shim is applied as a no-op when the incoming store already carries the email
-    // being written, so the one codepath that keeps writing vendorEmail does not become
-    // a separate branch and does not regress when Phase 5 is unblocking.
+    // M18 shim while storeId migration Phase 5 is blocked: keep the legacy `vendorEmail`
+    // on the row so the unique index stays satisfied. A brand-new row always carries the
+    // store's own email; an existing row keeps whatever it already stored.
     const existingDoc = existing || found;
     const existingEmail = (existingDoc && (existingDoc as any).vendorEmail) ?? null;
-    const incomingEmail = store.vendorEmail?.toLowerCase();
-    if (existingEmail && incomingEmail !== existingEmail.toLowerCase()) {
-      update.$set.vendorEmail = existingEmail;
-      update.$set.storeId = store._id;
+    const incomingEmail = store.vendorEmail?.toLowerCase() ?? null;
+    const shimEmail = existingEmail || incomingEmail;
+    if (shimEmail) {
+      update.$set.vendorEmail = shimEmail;
     }
 
-    const config = existing
-      ? await this.configModel.findOneAndUpdate({ storeId: store._id }, update, { new: true }).exec()
-      : await this.configModel.findOneAndUpdate(
+    if (!existing) {
+      try {
+        const created = await this.configModel.findOneAndUpdate(
           { storeId: store._id },
           update,
           { upsert: true, new: true, setDefaultsOnInsert: true },
         ).exec();
+        return TrackingService.toView(created!, store);
+      } catch (err) {
+        if (!TrackingService.isDuplicateKeyError(err)) throw err;
+        const raced = await this.configModel.findOne({ storeId: store._id }).exec();
+        if (!raced) {
+          throw new AppException(AppErrorCode.TRACKING_CONFIG_CONFLICT, {
+            field: 'vendorEmail',
+          });
+        }
+        const config = await this.configModel
+          .findOneAndUpdate({ storeId: store._id }, update, { new: true })
+          .exec();
+        return TrackingService.toView(config!, store);
+      }
+    }
+
+    const config = await this.configModel
+      .findOneAndUpdate({ storeId: store._id }, update, { new: true })
+      .exec();
 
     return TrackingService.toView(config!, store);
+  }
+
+  private static isDuplicateKeyError(err: unknown): boolean {
+    return (
+      !!err &&
+      typeof err === 'object' &&
+      (err as { code?: number }).code === 11000
+    );
   }
 
   /**
