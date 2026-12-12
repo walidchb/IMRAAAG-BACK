@@ -3339,6 +3339,41 @@ export class OrdersService {
       if (value !== undefined) updateData[field] = value;
     }
 
+    // D12 (seller-dashboard analytics): `originalPrice` is a forward-only, server-owned line
+    // snapshot. An item edit replaces `items` wholesale and the DTO neither accepts nor echoes
+    // this field, so a save used to silently strip it — after which `salesBreakdown()` fails
+    // closed and the whole window's gross/discount becomes `null`. Re-attach the stored
+    // snapshot to every surviving line (matched by `lineId`, then sub-document `_id`); a
+    // genuinely new line records a zero discount from the seller's entered price instead of
+    // being written without the field.
+    if (Array.isArray(updateData.items)) {
+      const toPlain = (doc: any) =>
+        doc && typeof doc.toObject === 'function' ? doc.toObject() : doc;
+      const storedItems: any[] = Array.isArray((existing as any).items)
+        ? (existing as any).items.map(toPlain)
+        : [];
+      const byLineId = new Map<string, any>();
+      const byItemId = new Map<string, any>();
+      for (const stored of storedItems) {
+        if (stored?.lineId) byLineId.set(String(stored.lineId), stored);
+        if (stored?._id) byItemId.set(String(stored._id), stored);
+      }
+      updateData.items = (updateData.items as any[]).map((item) => {
+        if (!item || typeof item !== 'object') return item;
+        if (Object.prototype.hasOwnProperty.call(item, 'originalPrice')) return item;
+        const stored =
+          (item.lineId && byLineId.get(String(item.lineId))) ||
+          (item._id && byItemId.get(String(item._id)));
+        if (stored && Object.prototype.hasOwnProperty.call(stored, 'originalPrice')) {
+          return { ...item, originalPrice: stored.originalPrice };
+        }
+        return {
+          ...item,
+          originalPrice: typeof item.price === 'number' ? item.price : null,
+        };
+      });
+    }
+
     if (hasPosPricing) {
       // The charged amount is a historical fact; later edits may change customer/note only.
       delete updateData.total;

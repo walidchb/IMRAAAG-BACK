@@ -619,20 +619,21 @@ export class SubscriptionsService implements OnModuleInit {
   // ─── Default signup assignment ───
 
   /**
-   * Assign the configured default plan to a newly-created store whenever subscription
-   * enforcement is on. With enforcement on and no usable default plan, this fails so the caller
-   * can roll the store back — never leave an unusable store behind. With all enforcement off it
-   * is a no-op.
+   * Assign the configured default plan to a newly-created store. This runs even while
+   * enforcement is off: the seller must always see their default plan, and enabling enforcement
+   * later must never surface a store that has no subscription at all.
    *
-   * The condition is the **feature** gate (broad OR explicit feature flag), not the broad switch
-   * alone: otherwise the documented feature-only rollout creates stores with no subscription,
-   * which every product/team/POS/order gate then refuses.
+   * The default plan is chosen from `isDefaultForSignup`, then the configured fallback code.
+   * When *enforcement* is on, a missing default/billing option fails so the caller can roll the
+   * store back — never leave an unusable store behind. When enforcement is off it is best-effort:
+   * the store is created without a subscription (and the reason is logged) instead of blocking
+   * signup on an admin misconfiguration.
    */
   async assignDefaultSignupPlan(
     storeId: string,
     fallbackCode: string,
   ): Promise<void> {
-    if (!this.isFeatureEnforcementEnabled()) return;
+    const enforcement = this.isFeatureEnforcementEnabled();
 
     let plan: SubscriptionPlanDocument | null = await this.plansService.getDefaultSignupPlan();
     if (!plan && fallbackCode) {
@@ -640,11 +641,14 @@ export class SubscriptionsService implements OnModuleInit {
       if (plan && !plan.isActive) plan = null;
     }
     if (!plan) {
-      if (this.isFeatureEnforcementEnabled()) {
+      if (enforcement) {
         throw new AppException(AppErrorCode.SUBSCRIPTION_NOT_CONFIGURED, {
           reason: 'no_default_plan',
         });
       }
+      this.logger.warn(
+        `[subscriptions] no default signup plan; store ${storeId} was created without a subscription.`,
+      );
       return;
     }
 
@@ -653,11 +657,18 @@ export class SubscriptionsService implements OnModuleInit {
       try {
         option = await this.plansService.resolveBillingOption(plan);
       } catch (err) {
-        if (this.isFeatureEnforcementEnabled()) {
+        if (enforcement) {
           throw new AppException(AppErrorCode.SUBSCRIPTION_NOT_CONFIGURED, {
             reason: 'no_default_billing_option',
           });
         }
+        this.logger.warn(
+          `[subscriptions] no usable default billing option for plan ${String(
+            plan._id,
+          )}; store ${storeId} was created without a subscription. ${String(
+            (err as Error)?.message ?? err,
+          )}`,
+        );
         return;
       }
     }

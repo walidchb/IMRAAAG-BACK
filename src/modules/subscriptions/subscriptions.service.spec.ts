@@ -355,12 +355,31 @@ describe('SubscriptionsService lifecycle', () => {
     expect(subscriptionModel.create).toHaveBeenCalledTimes(1);
   });
 
-  it('is a no-op when every subscription flag is off', async () => {
+  it('assigns the default plan even while enforcement is off', async () => {
     const { service, subscriptionModel, plansService, configService } = build({});
     configService.get.mockReturnValue(false);
+    plansService.getDefaultSignupPlan.mockResolvedValue({
+      _id: new Types.ObjectId(PLAN_ID),
+      billingMode: 'legacy',
+      isActive: true,
+      trial: { enabled: false, days: null },
+    });
 
     await service.assignDefaultSignupPlan(STORE_ID, 'starter');
-    expect(plansService.getDefaultSignupPlan).not.toHaveBeenCalled();
+
+    expect(subscriptionModel.create).toHaveBeenCalledTimes(1);
+    expect(subscriptionModel.create.mock.calls[0][0]).toMatchObject({
+      source: 'signup_default',
+    });
+  });
+
+  it('skips gracefully when enforcement is off and no default plan exists', async () => {
+    const { service, subscriptionModel, plansService, configService } = build({});
+    configService.get.mockReturnValue(false);
+    plansService.getDefaultSignupPlan.mockResolvedValue(null);
+    plansService.findByCode.mockResolvedValue(null);
+
+    await expect(service.assignDefaultSignupPlan(STORE_ID, 'starter')).resolves.toBeUndefined();
     expect(subscriptionModel.create).not.toHaveBeenCalled();
   });
 

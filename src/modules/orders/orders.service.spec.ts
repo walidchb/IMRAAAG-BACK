@@ -991,7 +991,11 @@ describe('OrdersService', () => {
           _id: ORDER_ID.toString(),
           $or: [{ 'status.slug': OrderStatus.CONFIRMED }, { status: OrderStatus.CONFIRMED }],
         },
-        expect.objectContaining({ items: swappedItems() }),
+        // A new line (no stored snapshot to inherit) records a zero discount: originalPrice is
+        // written equal to the seller's entered price, never left absent (D12 / analytics).
+        expect.objectContaining({
+          items: [expect.objectContaining({ ...swappedItems()[0], originalPrice: 80 })],
+        }),
         expect.objectContaining({ new: true, session: sessions[1] }),
       );
 
@@ -1014,6 +1018,46 @@ describe('OrdersService', () => {
       expect(reservationsService.assertLinesInStock).not.toHaveBeenCalled();
       // No status moved, so no transition side effect fires.
       expect(reservationsService.onStatusChange).not.toHaveBeenCalled();
+    });
+
+    it('preserves the stored D12 originalPrice snapshot when a line is edited', async () => {
+      const storedLine = {
+        _id: new Types.ObjectId(),
+        lineId: 'line-existing',
+        productId: 'p-1',
+        productName: 'Product',
+        quantity: 2,
+        price: 50,
+        originalPrice: 75,
+        variantId: VARIANT_ID.toString(),
+      };
+      const existing = makeOrder({
+        status: statusConfig(OrderStatus.CONFIRMED),
+        items: [storedLine],
+      });
+      orderModel.findById.mockReturnValue(query(existing));
+      orderModel.findOneAndUpdate.mockReturnValue(
+        query(makeOrder({ status: statusConfig(OrderStatus.CONFIRMED) })),
+      );
+
+      await service.update(ORDER_ID.toString(), {
+        items: [
+          {
+            _id: String(storedLine._id),
+            lineId: 'line-existing',
+            productId: 'p-1',
+            productName: 'Product',
+            quantity: 3,
+            price: 50,
+            variantId: VARIANT_ID.toString(),
+          },
+        ],
+        total: 550,
+      } as unknown as UpdateOrderDto);
+
+      const write = orderModel.findOneAndUpdate.mock.calls[0][1];
+      // Quantity may change, but the pre-discount snapshot is server-owned and must survive.
+      expect(write.items[0]).toMatchObject({ quantity: 3, originalPrice: 75 });
     });
 
     it('surfaces a failed reconciliation and leaves the order on its stored lines', async () => {
