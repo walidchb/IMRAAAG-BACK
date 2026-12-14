@@ -54,11 +54,13 @@ async function main() {
 
   console.log(`\nwithIcon=${withIcon} violations=${violations}`);
   await mongoose.disconnect();
-  process.exit(violations === 0 ? 0 : 1);
+  // Set the exit code instead of calling `process.exit()` right after closing the
+  // connection: a forced exit during handle teardown asserts in libuv on Windows.
+  process.exitCode = violations === 0 ? 0 : 1;
 }
 
 main().catch(async (error) => {
   console.error(error);
   await mongoose.disconnect().catch(() => undefined);
-  process.exit(1);
+  process.exitCode = 1;
 });
