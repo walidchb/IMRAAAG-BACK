@@ -592,4 +592,63 @@ describe('StoresService', () => {
       );
     });
   });
+
+  describe('findAvailableStoreIds - short TTL memo', () => {
+    it('queries once and returns defensive copies', async () => {
+      const id = new Types.ObjectId();
+      storeModel.find = jest.fn().mockReturnValue(query([{ _id: id }]));
+
+      const first = await service.findAvailableStoreIds();
+      const second = await service.findAvailableStoreIds();
+
+      expect(storeModel.find).toHaveBeenCalledTimes(1);
+      expect(first).toEqual([id]);
+      expect(second).toEqual([id]);
+      expect(second).not.toBe(first);
+    });
+
+    it('re-queries after invalidateStoreCaches()', async () => {
+      storeModel.find = jest.fn().mockReturnValue(query([{ _id: new Types.ObjectId() }]));
+
+      await service.findAvailableStoreIds();
+      service.invalidateStoreCaches();
+      await service.findAvailableStoreIds();
+
+      expect(storeModel.find).toHaveBeenCalledTimes(2);
+    });
+
+    it('re-queries after the 30 s TTL elapses', async () => {
+      const now = jest.spyOn(Date, 'now').mockReturnValue(1_000);
+      storeModel.find = jest.fn().mockReturnValue(query([{ _id: new Types.ObjectId() }]));
+
+      await service.findAvailableStoreIds();
+      now.mockReturnValue(1_000 + 30_001);
+      await service.findAvailableStoreIds();
+
+      expect(storeModel.find).toHaveBeenCalledTimes(2);
+      now.mockRestore();
+    });
+
+    it('drops the memo when an admin status write succeeds', async () => {
+      storeModel.find = jest.fn().mockReturnValue(query([{ _id: new Types.ObjectId() }]));
+      await service.findAvailableStoreIds();
+
+      const store = activeStore();
+      storeModel.findById = jest.fn().mockReturnValue(query(store));
+      storeModel.findOneAndUpdate = jest
+        .fn()
+        .mockReturnValue(
+          query(activeStore({ status: StoreStatus.CLOSED, adminStatus: StoreAdminStatus.SUSPENDED })),
+        );
+
+      await service.setAdminStatus(String(store._id), {
+        adminStatus: StoreAdminStatus.SUSPENDED,
+        reason: 'test',
+        actor: { id: VENDOR_USER_ID.toString(), email: 'admin@test.com' },
+      });
+      await service.findAvailableStoreIds();
+
+      expect(storeModel.find).toHaveBeenCalledTimes(2);
+    });
+  });
 });

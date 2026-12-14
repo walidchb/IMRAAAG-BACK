@@ -36,6 +36,7 @@ import { AdminModule } from './modules/admin/admin.module';
 import { SubscriptionsModule } from './modules/subscriptions/subscriptions.module';
 import { VendorSubscriptionsModule } from './modules/subscriptions/vendor-subscriptions.module';
 import { PublicPlansModule } from './modules/subscriptions/public-plans.module';
+import { SeoModule } from './modules/seo/seo.module';
 
 @Module({
   imports: [
@@ -84,6 +85,7 @@ import { PublicPlansModule } from './modules/subscriptions/public-plans.module';
     SubscriptionsModule,
     VendorSubscriptionsModule,
     PublicPlansModule,
+    SeoModule,
   ],
   controllers: [AppController],
   providers: [AppService, CacheService, { provide: APP_GUARD, useClass: AppThrottlerGuard }],

@@ -150,6 +150,15 @@ export class UpdateStoreDto {
   @MaxLength(2048)
   storeLogo?: string;
 
+  @ApiPropertyOptional({
+    description: 'Square PNG favicon URL derived from the store logo (optional).',
+  })
+  @EmptyToNull()
+  @IsOptional()
+  @IsUrl()
+  @MaxLength(2048)
+  storeLogoIcon?: string | null;
+
   @ApiPropertyOptional()
   @EmptyToUndefined()
   @IsOptional()

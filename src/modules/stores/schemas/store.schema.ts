@@ -44,6 +44,16 @@ export class Store {
   @Prop()
   storeLogo: string;
 
+  /**
+   * Square PNG icon derived from `storeLogo` at upload time. Search engines only support
+   * raster favicons (PNG/ICO/JPEG/GIF/BMP/PPM/TIFF), so the display logo stays WebP while
+   * this field points at the `-favicon.png` derivative used for the tab icon. Optional:
+   * absent for legacy logos until the backfill runs, and the storefront falls back to the
+   * marketplace icon.
+   */
+  @Prop()
+  storeLogoIcon?: string;
+
   @Prop()
   coverImage: string;
 

@@ -19,7 +19,11 @@ type VariantDef = {
   suffix: string;
   width: number;
   height: number;
-  fit: 'cover' | 'inside';
+  fit: 'cover' | 'inside' | 'contain';
+  /** Output format; defaults to WebP so every existing derivative stays byte-identical. */
+  format?: 'webp' | 'png' | 'jpeg';
+  /** Fill colour for `contain` padding and for flattening transparency (PNG/JPEG). */
+  background?: string;
 };
 
 type ImageFolder = keyof typeof IMAGE_CONFIG.folders;
@@ -33,6 +37,12 @@ export type UploadResult = {
   mediumKey: string;
   large: string;
   largeKey: string;
+  /** Square PNG favicon derivative (store logos only). */
+  favicon?: string;
+  faviconKey?: string;
+  /** 1200×630 JPEG social-preview derivative (products and store covers). */
+  social?: string;
+  socialKey?: string;
 };
 
 export type MultiUploadResult = UploadResult[];
@@ -200,23 +210,30 @@ export class UploadService {
       pipeline = pipeline.resize({ width: maxWidth, withoutEnlargement: true });
     }
 
-    const mainBuffer = await this.encodeWebp(pipeline);
+    const mainBuffer = await this.encodeImage(pipeline, 'webp');
     const mainKey = `${baseKey}.webp`;
     const mainUrl = baseUrl ? `${baseUrl}/${mainKey}` : mainKey;
 
     const results: Record<string, { url: string; key: string }> = {};
 
     const uploadPromises = variants.map(async (v) => {
-      const buf = await this.encodeWebp(
+      const format = v.format ?? 'webp';
+      const extension = format === 'jpeg' ? 'jpg' : format;
+      const contentType =
+        format === 'jpeg' ? 'image/jpeg' : format === 'png' ? 'image/png' : 'image/webp';
+
+      const buf = await this.encodeImage(
         this.sharpInput(file)
           .rotate()
           .resize(v.width, v.height, { fit: v.fit, withoutEnlargement: true }),
+        format,
+        v.background,
       );
 
-      const key = `${baseKey}-${v.suffix}.webp`;
+      const key = `${baseKey}-${v.suffix}.${extension}`;
       const url = baseUrl ? `${baseUrl}/${key}` : key;
 
-      await this.uploadToR2(key, buf, 'image/webp');
+      await this.uploadToR2(key, buf, contentType);
       results[v.suffix] = { url, key };
     });
 
@@ -232,6 +249,10 @@ export class UploadService {
       mediumKey: results['medium']?.key || mainKey,
       large: results['large']?.url || mainUrl,
       largeKey: results['large']?.key || mainKey,
+      favicon: results['favicon']?.url,
+      faviconKey: results['favicon']?.key,
+      social: results['social']?.url,
+      socialKey: results['social']?.key,
     };
   }
 
@@ -265,8 +286,23 @@ export class UploadService {
     }
   }
 
-  private async encodeWebp(pipeline: Sharp): Promise<Buffer> {
+  private async encodeImage(
+    pipeline: Sharp,
+    format: 'webp' | 'png' | 'jpeg' = 'webp',
+    background?: string,
+  ): Promise<Buffer> {
     try {
+      // Flatten transparency onto the brand background for opaque outputs so a transparent
+      // PNG does not become black in a JPEG (and `contain` padding is consistent).
+      if (background && format !== 'webp') {
+        pipeline = pipeline.flatten({ background });
+      }
+      if (format === 'png') {
+        return await pipeline.png({ quality: IMAGE_CONFIG.quality }).toBuffer();
+      }
+      if (format === 'jpeg') {
+        return await pipeline.jpeg({ quality: IMAGE_CONFIG.quality }).toBuffer();
+      }
       return await pipeline.webp({ quality: IMAGE_CONFIG.quality }).toBuffer();
     } catch (error) {
       this.logger.warn(

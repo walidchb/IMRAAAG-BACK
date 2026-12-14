@@ -80,6 +80,15 @@ export interface PaginatedOrdersResult {
   statusCounts: Record<string, number>;
 }
 
+/**
+ * Fields the order list never reads. Everything else — including `history`, `items`,
+ * `bundles`, `promo`, `discount`, `customer` and `enrichment` — is kept because the
+ * vendor edit dialog receives the list row directly. `inventoryState` is served by the
+ * dedicated inventory diagnostic endpoint (`fetchOrderInventory`), not the list.
+ */
+const ORDER_LIST_EXCLUDED_FIELDS =
+  '-inventoryState -storeId_vendorEmail -clientRequestId -deletedAt';
+
 /** Non-throwing display codes the cart validator returns per line. */
 export type CartLineIssueCode =
   | 'PRODUCT_UNAVAILABLE'
@@ -2535,7 +2544,14 @@ export class OrdersService {
     const sortField = allowedSortFields.includes(query.sortBy) ? query.sortBy : defaultSortField;
     const sortOrder = query.order === 'asc' ? 1 : -1;
     const [data, total, statusCountsRaw] = await Promise.all([
-      this.orderModel.find(filter).sort({ [sortField]: sortOrder }).skip(skip).limit(limit).exec(),
+      this.orderModel
+        .find(filter)
+        .select(ORDER_LIST_EXCLUDED_FIELDS)
+        .sort({ [sortField]: sortOrder })
+        .skip(skip)
+        .limit(limit)
+        .lean()
+        .exec(),
       this.orderModel.countDocuments(filter).exec(),
       this.orderModel.aggregate([
         { $match: statusCountsFilter },
@@ -2567,7 +2583,7 @@ export class OrdersService {
     if (data.length > 0 && this.isOrderListEnrichmentEnabled()) {
       try {
         const routingEmail = await this.resolveOrderListEnrichmentEmail(user, query.vendorEmail);
-        enrichedData = await this.enrichOrderRows(data, routingEmail);
+        enrichedData = await this.enrichOrderRows(data as unknown as Order[], routingEmail);
       } catch (err) {
         this.logger.warn(
           `[orders] list enrichment skipped: ${err instanceof Error ? err.message : String(err)}`,

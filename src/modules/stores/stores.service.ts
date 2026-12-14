@@ -28,6 +28,7 @@ import {
   StoreAvailabilitySource,
 } from './store-availability';
 import { UploadService } from '../upload/upload.service';
+import { deriveStoreFaviconUrl } from '../upload/image-derivatives';
 import { StoreMember, StoreMemberDocument } from '../team/schemas/store-member.schema';
 import { StoreMemberStatus, StoreRole } from '../../common/constants/store-roles.enum';
 import { permissionsForRole } from '../../common/constants/store-permissions.const';
@@ -69,7 +70,10 @@ export interface CursorPaginatedStoresResult {
 @Injectable()
 export class StoresService {
   private static readonly STORE_ID_CACHE_TTL_MS = 60_000;
+  /** The available-store id list changes only on store create/status/delete; 30 s bounds drift. */
+  private static readonly AVAILABLE_STORE_IDS_CACHE_TTL_MS = 30_000;
   private readonly storeIdByEmailCache = new Map<string, { id: Types.ObjectId | null; at: number }>();
+  private availableStoreIdsCache: { ids: Types.ObjectId[]; at: number } | null = null;
   private readonly logger = new Logger(StoresService.name);
   constructor(
     @InjectModel(Store.name) private storeModel: Model<StoreDocument>,
@@ -81,6 +85,10 @@ export class StoresService {
     private readonly subscriptionsService: SubscriptionsService,
     private readonly configService: ConfigService,
   ) {}
+
+  private r2PublicUrl(): string {
+    return (this.configService.get<string>('r2.publicUrl') || '').replace(/\/+$/, '');
+  }
 
   private slugify(name: string): string {
     let slug = name
@@ -162,6 +170,14 @@ export class StoresService {
       ...(vendorId ? { vendorId: new Types.ObjectId(vendorId) } : {}),
     });
 
+    // Derive the square PNG favicon from a freshly uploaded logo when the caller did not
+    // provide one. External/legacy URLs derive nothing (the storefront then falls back to
+    // the marketplace icon), so this never fabricates a broken URL.
+    if (!(created as any).storeLogoIcon && createStoreDto.storeLogo) {
+      const derivedIcon = deriveStoreFaviconUrl(createStoreDto.storeLogo, this.r2PublicUrl());
+      if (derivedIcon) (created as any).storeLogoIcon = derivedIcon;
+    }
+
     let saved: StoreDocument;
     try {
       saved = await created.save();
@@ -181,6 +197,7 @@ export class StoresService {
       }
     }
     this.storeIdByEmailCache.set(vendorEmail, { id: saved._id, at: Date.now() });
+    this.availableStoreIdsCache = null;
 
     // Every store owns a General/General category tree from the moment it exists. A failure
     // here must not leave a store with no taxonomy, and on the signup path it must roll the
@@ -683,6 +700,8 @@ export class StoresService {
      * 60 s TTL, which is the documented multi-instance limitation.
      */
     invalidateStoreCaches(email?: string | null): void {
+      // Any create/status/delete can change the available-store set, so always drop it.
+      this.availableStoreIdsCache = null;
       if (email) {
         this.storeIdByEmailCache.delete(email.trim().toLowerCase());
         return;
@@ -707,12 +726,25 @@ export class StoresService {
     if (updateStoreDto.googleMapsUrl !== undefined) updateData.googleMapsUrl = updateStoreDto.googleMapsUrl;
     if (updateStoreDto.socialMedia !== undefined) updateData.socialMedia = updateStoreDto.socialMedia;
     if (updateStoreDto.storeLogo !== undefined) updateData.storeLogo = updateStoreDto.storeLogo;
+    if (updateStoreDto.storeLogoIcon !== undefined) {
+      updateData.storeLogoIcon = updateStoreDto.storeLogoIcon ?? null;
+    }
     if (updateStoreDto.coverImage !== undefined) updateData.coverImage = updateStoreDto.coverImage;
     if (updateStoreDto.wilaya !== undefined) updateData.wilaya = updateStoreDto.wilaya;
     if (updateStoreDto.categories !== undefined) updateData.categories = updateStoreDto.categories;
     if (updateStoreDto.tagline !== undefined) updateData.tagline = updateStoreDto.tagline;
     if (updateStoreDto.inventoryEnabled !== undefined) {
       updateData.inventoryEnabled = updateStoreDto.inventoryEnabled;
+    }
+
+    // An explicit icon always wins. Otherwise, when the logo changes, derive the square PNG
+    // derivative from an R2-uploaded logo and clear the icon for anything else (pasted
+    // external URL) so the storefront falls back to the marketplace icon rather than 404ing.
+    if (
+      updateStoreDto.storeLogoIcon === undefined &&
+      updateStoreDto.storeLogo !== undefined
+    ) {
+      updateData.storeLogoIcon = deriveStoreFaviconUrl(updateStoreDto.storeLogo, this.r2PublicUrl()) ?? null;
     }
 
     if (updateStoreDto.storeName) {
@@ -739,6 +771,17 @@ export class StoresService {
       if (oldKey) {
         await this.uploadService.deleteFile(oldKey).catch((err) =>
           this.logger.warn(`Failed to delete old store logo: ${err.message}`),
+        );
+      }
+      // The favicon is a derived sibling of the old logo. Only delete a key that came from
+      // the stored URL (never an arbitrary key the caller supplied).
+      const oldIconUrl = existing.storeLogoIcon || deriveStoreFaviconUrl(existing.storeLogo, this.r2PublicUrl());
+      const oldIconKey = oldIconUrl
+        ? this.uploadService.extractKeyFromUrl(oldIconUrl)
+        : null;
+      if (oldIconKey) {
+        await this.uploadService.deleteFile(oldIconKey).catch((err) =>
+          this.logger.warn(`Failed to delete old store icon: ${err.message}`),
         );
       }
     }
@@ -887,7 +930,10 @@ export class StoresService {
             { returnDocument: 'after', updatePipeline: true },
           )
           .exec();
-        if (updated) return updated;
+        if (updated) {
+          this.availableStoreIdsCache = null;
+          return updated;
+        }
         continue;
       }
 
@@ -919,7 +965,10 @@ export class StoresService {
           { returnDocument: 'after', updatePipeline: true },
         )
         .exec();
-      if (updated) return updated;
+      if (updated) {
+        this.availableStoreIdsCache = null;
+        return updated;
+      }
     }
 
     throw new AppException(AppErrorCode.STORE_STATUS_CONFLICT, { id });
@@ -996,12 +1045,19 @@ export class StoresService {
    * `findOne`/`findBySlug`/... which throw `STORE_NOT_ACTIVE` directly.
    */
   async findAvailableStoreIds(): Promise<Types.ObjectId[]> {
+    const hit = this.availableStoreIdsCache;
+    if (hit && Date.now() - hit.at < StoresService.AVAILABLE_STORE_IDS_CACHE_TTL_MS) {
+      // Return a copy so a caller cannot mutate the memoised list.
+      return [...hit.ids];
+    }
     const rows = (await this.storeModel
       .find(availableStoreFilter())
       .select('_id')
       .lean()
       .exec()) as Array<{ _id: Types.ObjectId }>;
-    return rows.map((row) => row._id).filter(Boolean);
+    const ids = rows.map((row) => row._id).filter(Boolean);
+    this.availableStoreIdsCache = { ids, at: Date.now() };
+    return [...ids];
   }
 
   async findAllRaw(filter: Record<string, any>): Promise<Store[]> {
@@ -1019,7 +1075,7 @@ export class StoresService {
     return this.storeModel
       .find(filter)
       .select(
-        '_id storeName storeSlug subdomain description storeLogo coverImage boxesCategoryImage tagline wilaya commune streetAddress googleMapsUrl address contactEmail contactPhone contactPhones categories socialMedia status ownerStatus adminStatus totalProducts totalOrders createdAt',
+        '_id storeName storeSlug subdomain description storeLogo storeLogoIcon coverImage boxesCategoryImage tagline wilaya commune streetAddress googleMapsUrl address contactEmail contactPhone contactPhones categories socialMedia status ownerStatus adminStatus totalProducts totalOrders createdAt',
       )
       .sort({ createdAt: -1 })
       .limit(50)
@@ -1043,6 +1099,7 @@ export class StoresService {
   async remove(id: string): Promise<void> {
     const result = await this.storeModel.findByIdAndDelete(id).exec();
     if (!result) throw new AppException(AppErrorCode.STORE_NOT_FOUND, { id });
+    this.invalidateStoreCaches();
 
     // The taxonomy belongs to the store. Soft-delete the whole tree so no orphan
     // category/subcategory can outlive (or later be attached to) a deleted store.
@@ -1077,8 +1134,13 @@ export class StoresService {
     }
 
     // Clean up store images from R2
-    const imageKeys = [result.storeLogo, result.coverImage, result.boxesCategoryImage ?? '']
-      .map((u) => this.uploadService.extractKeyFromUrl(u))
+    const imageKeys = [
+      result.storeLogo,
+      result.storeLogoIcon || deriveStoreFaviconUrl(result.storeLogo, this.r2PublicUrl()),
+      result.coverImage,
+      result.boxesCategoryImage ?? '',
+    ]
+      .map((u) => this.uploadService.extractKeyFromUrl(u ?? ''))
       .filter(Boolean) as string[];
     if (imageKeys.length > 0) {
       await this.uploadService.deleteFiles(imageKeys).catch((err) => {

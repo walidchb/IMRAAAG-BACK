@@ -383,6 +383,52 @@ describe('ProductsService', () => {
     });
   });
 
+  describe('findAll() — search: names and category labels are alternatives', () => {
+    const CATEGORY_ID = new Types.ObjectId();
+    const SUB_CATEGORY_ID = new Types.ObjectId();
+
+    beforeEach(() => {
+      productModel.find.mockReturnValue(query([]));
+      categoryModel.find.mockReturnValue(query([{ _id: CATEGORY_ID }]));
+      subCategoryModel.find.mockReturnValue(query([{ _id: SUB_CATEGORY_ID }]));
+    });
+
+    it('keeps category/subcategory matches in the same $or as the name regex', async () => {
+      await service.findAll({ storeId: VENDOR_STORE_ID.toString(), search: 'Robe' });
+
+      const filter = productModel.find.mock.calls[0][0];
+      expect(filter.$and).toHaveLength(2);
+
+      const or = filter.$and[1].$or as Array<Record<string, any>>;
+      expect(JSON.stringify(or)).toContain('nameFr');
+
+      const categoryBranch = or.find((branch) => branch.category);
+      const subCategoryBranch = or.find((branch) => branch.subCategory);
+      // Product.category/subCategory are strings on legacy rows, so both shapes are included.
+      expect(categoryBranch?.category.$in).toEqual(
+        expect.arrayContaining([CATEGORY_ID, String(CATEGORY_ID)]),
+      );
+      expect(subCategoryBranch?.subCategory.$in).toEqual(
+        expect.arrayContaining([SUB_CATEGORY_ID, String(SUB_CATEGORY_ID)]),
+      );
+
+      // They must not also be top-level AND conditions (that narrowed every search to empty).
+      expect(filter.$and.some((branch: any) => branch.category)).toBe(false);
+      expect(filter.$and.some((branch: any) => branch.subCategory)).toBe(false);
+    });
+
+    it('adds no category branches when the term matches no label', async () => {
+      categoryModel.find.mockReturnValue(query([]));
+      subCategoryModel.find.mockReturnValue(query([]));
+
+      await service.findAll({ storeId: VENDOR_STORE_ID.toString(), search: 'xyz' });
+
+      const filter = productModel.find.mock.calls[0][0];
+      const or = filter.$and[1].$or as Array<Record<string, any>>;
+      expect(or.every((branch) => !branch.category && !branch.subCategory)).toBe(true);
+    });
+  });
+
   describe('findAll() — variantSummary price range', () => {
     const summaryWith = (over: Record<string, unknown> = {}) => ({
       variantCount: 2,

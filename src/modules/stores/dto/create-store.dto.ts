@@ -164,6 +164,15 @@ export class CreateStoreDto {
   @MaxLength(2048)
   storeLogo?: string;
 
+  @ApiPropertyOptional({
+    description: 'Square PNG favicon URL derived from the store logo (optional).',
+  })
+  @EmptyToUndefined()
+  @IsOptional()
+  @IsUrl()
+  @MaxLength(2048)
+  storeLogoIcon?: string;
+
   @ApiPropertyOptional({ description: 'Cover image URL' })
   @EmptyToUndefined()
   @IsOptional()

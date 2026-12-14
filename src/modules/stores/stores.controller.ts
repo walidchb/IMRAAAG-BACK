@@ -39,6 +39,7 @@ const PUBLIC_STORE_FIELDS = [
   'subdomain',
   'description',
   'storeLogo',
+  'storeLogoIcon',
   'coverImage',
   'boxesCategoryImage',
   'contactEmail',

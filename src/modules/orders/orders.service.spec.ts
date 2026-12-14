@@ -1645,7 +1645,11 @@ describe('OrdersService', () => {
     // `create()` instantiates `new orderModel(doc)`, which the shared plain-object mock cannot
     // do, so this describe builds its own module with a callable model. Placement logic is the
     // real `OrdersService.create`; only the persistence stubs differ.
-    let reservations: { checkAdvisoryAvailability: jest.Mock; assertLinesInStock: jest.Mock };
+    let reservations: {
+      checkAdvisoryAvailability: jest.Mock;
+      assertLinesInStock: jest.Mock;
+      getAvailabilityForVariants: jest.Mock;
+    };
     let variantsService: { snapshotsForVariants: jest.Mock };
     let delivery: { resolveCompanyForWilaya: jest.Mock; resolveDefaultStopDesk: jest.Mock };
     let productModel: { find: jest.Mock };
@@ -1662,6 +1666,9 @@ describe('OrdersService', () => {
       reservations = {
         checkAdvisoryAvailability: jest.fn().mockResolvedValue([]),
         assertLinesInStock: jest.fn().mockResolvedValue(undefined),
+        // The direct-order gate reads live availability; these placement tests assume stock
+        // is present, so report one available unit for every requested variant.
+        getAvailabilityForVariants: jest.fn(async (ids: string[]) => new Map(ids.map((id) => [id, 1]))),
       };
       variantsService = {
         snapshotsForVariants: jest.fn().mockResolvedValue(
@@ -3186,6 +3193,23 @@ describe('OrdersService', () => {
       await service.findAll({}, VENDOR_USER);
 
       expect(filterOf().source).toBeUndefined();
+    });
+
+    it('excludes only list-unused fields and returns lean rows', async () => {
+      const q = query([]);
+      orderModel.find = jest.fn().mockReturnValue(q);
+
+      await service.findAll({}, VENDOR_USER);
+
+      expect(q.select).toHaveBeenCalledWith(
+        '-inventoryState -storeId_vendorEmail -clientRequestId -deletedAt',
+      );
+      expect(q.lean).toHaveBeenCalled();
+      // Fields the edit dialog reads from the same row must not be projected away.
+      const projection = (q.select as jest.Mock).mock.calls[0][0] as string;
+      for (const kept of ['history', 'items', 'bundles', 'promo', 'discount', 'customer']) {
+        expect(projection).not.toContain(kept);
+      }
     });
 
     it('lets an admin narrow by source without inheriting a store scope', async () => {

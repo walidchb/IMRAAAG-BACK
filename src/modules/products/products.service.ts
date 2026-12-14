@@ -340,18 +340,17 @@ export class ProductsService {
       const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const regex = { $regex: escaped, $options: 'i' };
 
-      const andConditions: Record<string, any>[] = [
-        filter,
-        {
-          $or: [
-            { nameEn: regex },
-            { nameAr: regex },
-            { nameFr: regex },
-            { storyEn: regex },
-            { storyAr: regex },
-            { storyFr: regex },
-          ],
-        },
+      // A match can come from the product name/story OR from a category/subcategory label.
+      // These are alternatives: a term like "Robe" that also names a category must still
+      // return products whose own name contains it. Previously the category branches were
+      // pushed as extra AND conditions, which narrowed every such search to an empty result.
+      const orConditions: Record<string, any>[] = [
+        { nameEn: regex },
+        { nameAr: regex },
+        { nameFr: regex },
+        { storyEn: regex },
+        { storyAr: regex },
+        { storyFr: regex },
       ];
 
       // A category/subcategory label match must never pull another store's products in.
@@ -371,7 +370,13 @@ export class ProductsService {
         ],
       }).select('_id').lean().exec();
       if (matchingCategories.length > 0) {
-        andConditions.push({ category: { $in: matchingCategories.map(c => c._id) } });
+        // Product.category/subCategory are stored as strings on many rows (the Mongoose
+        // Mixed-ObjectId quirk), so include both shapes; an ObjectId-only `$in` matched none.
+        orConditions.push({
+          category: {
+            $in: matchingCategories.flatMap((c) => [c._id, String(c._id)]),
+          },
+        });
       }
 
       const matchingSubCategories = await this.subCategoryModel.find({
@@ -384,8 +389,14 @@ export class ProductsService {
         ],
       }).select('_id').lean().exec();
       if (matchingSubCategories.length > 0) {
-        andConditions.push({ subCategory: { $in: matchingSubCategories.map(s => s._id) } });
+        orConditions.push({
+          subCategory: {
+            $in: matchingSubCategories.flatMap((s) => [s._id, String(s._id)]),
+          },
+        });
       }
+
+      const andConditions: Record<string, any>[] = [filter, { $or: orConditions }];
 
       if (cursorObj && cursorObj.createdAt && cursorObj._id) {
         andConditions.push({
@@ -819,7 +830,7 @@ export class ProductsService {
     }
 
     const product = await this.productModel
-      .findOne({ slug, ...NOT_ARCHIVED_PRODUCT_FILTER })
+      .findOne({ slug, published: true, ...NOT_ARCHIVED_PRODUCT_FILTER })
       .select('-vendorEmail -vendorId -archivedBy')
       .populate('category', 'nameEn nameAr nameFr slug image isPublished')
       .populate('subCategory', 'nameEn nameAr nameFr slug isPublished categoryId')
@@ -836,8 +847,12 @@ export class ProductsService {
         await this.storesService.findOne(String(product.storeId));
       }
 
-      // Public payload: resolved display price, no promo window.
+      // Public payload: rolling variant summary (needed by SEO metadata/JSON-LD) plus the
+      // resolved display price, no promo window. Both use the same `now` so a scheduled promo
+      // cannot be active for one and expired for the other inside a single response.
+      const now = new Date();
       const plain = product.toObject() as Record<string, any>;
+      await this.attachVariantSummaries([plain], now);
       plain.price = resolveProductPrice(
         {
           price: plain.price ?? 0,
@@ -845,7 +860,7 @@ export class ProductsService {
           promoStartsAt: plain.promoStartsAt,
           promoEndsAt: plain.promoEndsAt,
         },
-        new Date(),
+        now,
       ).price;
       delete plain.promoStartsAt;
       delete plain.promoEndsAt;

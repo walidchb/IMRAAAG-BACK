@@ -59,14 +59,49 @@ export const IMAGE_CONFIG = {
       { suffix: 'thumb', width: 300, height: 300, fit: 'cover' as const },
       { suffix: 'medium', width: 600, height: 600, fit: 'inside' as const },
       { suffix: 'large', width: 1200, height: 1200, fit: 'inside' as const },
+      // Social preview (JPEG). WebP display images stay unchanged; this is an additive
+      // derivative used only by Open Graph / Twitter cards.
+      {
+        suffix: 'social',
+        width: 1200,
+        height: 630,
+        fit: 'contain' as const,
+        format: 'jpeg' as const,
+        background: '#F9F7F2',
+      },
     ],
     storeLogo: [
       { suffix: 'small', width: 256, height: 256, fit: 'cover' as const },
       { suffix: 'medium', width: 512, height: 512, fit: 'cover' as const },
+      // Square PNG favicon (search-engine supported format). Padding rather than cropping
+      // keeps a non-square mark intact.
+      {
+        suffix: 'favicon',
+        width: 512,
+        height: 512,
+        fit: 'contain' as const,
+        format: 'png' as const,
+        background: '#F9F7F2',
+      },
+      {
+        suffix: 'apple',
+        width: 180,
+        height: 180,
+        fit: 'contain' as const,
+        format: 'png' as const,
+        background: '#F9F7F2',
+      },
     ],
     storeCover: [
       { suffix: 'medium', width: 960, height: 540, fit: 'cover' as const },
       { suffix: 'large', width: 1920, height: 1080, fit: 'cover' as const },
+      {
+        suffix: 'social',
+        width: 1200,
+        height: 630,
+        fit: 'cover' as const,
+        format: 'jpeg' as const,
+      },
     ],
     profileAvatar: [
       { suffix: 'small', width: 128, height: 128, fit: 'cover' as const },
