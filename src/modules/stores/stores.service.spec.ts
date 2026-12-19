@@ -11,6 +11,7 @@ import { SubCategory } from '../categories/schemas/sub-category.schema';
 import { StoreStatus, StoreOwnerStatus, StoreAdminStatus } from './schemas/store-status.enum';
 import { UploadService } from '../upload/upload.service';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
+import { StorefrontConfig } from '../storefront/schemas/storefront-config.schema';
 import { AppErrorCode } from '../../common/errors/error-codes.enum';
 import { AppException } from '../../common/errors/app-exception';
 
@@ -53,6 +54,7 @@ describe('StoresService', () => {
   let service: StoresService;
   let storeModel: any;
   let productModel: any;
+  let storefrontConfigModel: any;
 
   beforeEach(async () => {
     // A single jest.fn() acts as both the model constructor (`new this.storeModel(...)`)
@@ -94,6 +96,10 @@ describe('StoresService', () => {
       deleteMany: jest.fn().mockReturnValue(query({ deletedCount: 0 })),
     };
 
+    storefrontConfigModel = {
+      deleteMany: jest.fn().mockReturnValue(query({ deletedCount: 1 })),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         StoresService,
@@ -109,7 +115,17 @@ describe('StoresService', () => {
             deleteMany: jest.fn().mockReturnValue(query({ deletedCount: 0 })),
           },
         },
-        { provide: UploadService, useValue: {} },
+        {
+          provide: getModelToken(StorefrontConfig.name),
+          useValue: storefrontConfigModel,
+        },
+        {
+          provide: UploadService,
+          useValue: {
+            extractKeyFromUrl: jest.fn().mockReturnValue(null),
+            deleteFiles: jest.fn().mockResolvedValue(undefined),
+          },
+        },
         {
           provide: SubscriptionsService,
           useValue: { assignDefaultSignupPlan: jest.fn().mockResolvedValue(undefined) },
@@ -327,6 +343,57 @@ describe('StoresService', () => {
       const update = storeModel.findByIdAndUpdate.mock.calls[0][1];
       expect(update).not.toHaveProperty('subdomain');
       expect(update.storeSlug).toBe('new-name');
+    });
+  });
+
+  describe('update - structured phone contacts', () => {
+    it('normalizes phone entries and mirrors the legacy phone fields', async () => {
+      const store = activeStore();
+      storeModel.findById = jest.fn().mockReturnValue(query(store));
+      storeModel.findByIdAndUpdate = jest.fn().mockReturnValue(query(store));
+
+      await service.update(String(store._id), {
+        contactPhone: '0551111111',
+        contactPhones: ['0662222222'],
+        phoneContacts: [
+          { phone: ' 0551111111 ', label: ' Customer service ', whatsapp: true },
+          { phone: '0662222222', label: '', whatsapp: false },
+          { phone: '   ', label: 'ignored', whatsapp: true },
+        ],
+      } as any);
+
+      const update = storeModel.findByIdAndUpdate.mock.calls[0][1];
+      expect(update.phoneContacts).toEqual([
+        { phone: '0551111111', label: 'Customer service', whatsapp: true },
+        { phone: '0662222222', label: '', whatsapp: false },
+      ]);
+      expect(update.contactPhone).toBe('0551111111');
+      expect(update.contactPhones).toEqual(['0662222222']);
+    });
+
+    it('keeps existing labels and WhatsApp flags when a legacy client edits the string fields', async () => {
+      const store = activeStore({
+        contactPhone: '0551111111',
+        contactPhones: ['0662222222'],
+        phoneContacts: [
+          { phone: '0551111111', label: 'Customer service', whatsapp: true },
+          { phone: '0662222222', label: 'Complaints', whatsapp: false },
+        ],
+      });
+      storeModel.findById = jest.fn().mockReturnValue(query(store));
+      storeModel.findByIdAndUpdate = jest.fn().mockReturnValue(query(store));
+
+      await service.update(String(store._id), {
+        contactPhone: '0551111111',
+        contactPhones: ['0662222222', '0773333333'],
+      } as any);
+
+      const update = storeModel.findByIdAndUpdate.mock.calls[0][1];
+      expect(update.phoneContacts).toEqual([
+        { phone: '0551111111', label: 'Customer service', whatsapp: true },
+        { phone: '0662222222', label: 'Complaints', whatsapp: false },
+        { phone: '0773333333', label: '', whatsapp: false },
+      ]);
     });
   });
 
@@ -649,6 +716,19 @@ describe('StoresService', () => {
       await service.findAvailableStoreIds();
 
       expect(storeModel.find).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('remove() - storefront configuration cascade', () => {
+    it('deletes the storefront config row for the removed store', async () => {
+      const store = activeStore();
+      storeModel.findByIdAndDelete = jest.fn().mockReturnValue(query(store));
+
+      await service.remove(String(store._id));
+
+      expect(storefrontConfigModel.deleteMany).toHaveBeenCalledWith({
+        storeId: store._id,
+      });
     });
   });
 });

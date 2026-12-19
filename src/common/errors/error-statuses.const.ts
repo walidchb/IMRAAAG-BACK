@@ -340,4 +340,8 @@ export const ERROR_HTTP_STATUS: Record<string, number> = {
   [AppErrorCode.SUBSCRIPTION_BILLING_INVALID_DISCOUNT]: HttpStatus.BAD_REQUEST,
   [AppErrorCode.SUBSCRIPTION_BILLING_INVALID_PRICE_OVERRIDE]: HttpStatus.BAD_REQUEST,
   [AppErrorCode.SUBSCRIPTION_BILLING_SNAPSHOT_INVALID]: HttpStatus.INTERNAL_SERVER_ERROR,
+
+  // --- Storefront homepage builder ---
+  [AppErrorCode.STOREFRONT_CONFIG_INVALID]: HttpStatus.BAD_REQUEST,
+  [AppErrorCode.STOREFRONT_CONFIG_CONFLICT]: HttpStatus.CONFLICT,
 };

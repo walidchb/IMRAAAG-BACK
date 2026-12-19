@@ -70,6 +70,15 @@ export class ProductQueryDto {
   @IsOptional()
   @IsIn(['price_asc', 'price_desc', 'newest', 'name'])
   sortBy?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Comma-separated product ObjectIds (max 24). Returns only public matching products in the requested order.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  ids?: string;
 }
 
 export class VendorProductQueryDto {

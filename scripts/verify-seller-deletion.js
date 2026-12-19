@@ -56,6 +56,7 @@ const SCOPED_COLLECTIONS = [
   'orders',
   'posholds',
   'promocodes',
+  'storefrontconfigs',
   'categories',
   'subcategories',
   'deliveryconfigs',

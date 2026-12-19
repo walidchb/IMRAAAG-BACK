@@ -131,6 +131,17 @@ export class UploadController {
     return this.storesService.setBoxesCategoryImage(storeId, uploaded);
   }
 
+  @Post('storefront-image')
+  @RequirePermissions(StorePermission.STORE_UPDATE)
+  @HttpCode(HttpStatus.OK)
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: IMAGE_CONFIG.maxFileSize } }))
+  @ApiOperation({ summary: 'Upload an optimized WebP for the storefront designer' })
+  @ApiConsumes('multipart/form-data')
+  async uploadStorefrontImage(@UploadedFile() file: Express.Multer.File, @Req() req: any) {
+    if (!file) throw new AppException(AppErrorCode.UPLOAD_NO_FILE_PROVIDED);
+    return this.uploadService.uploadStorefrontImage(file, await this.scopeFor(req));
+  }
+
   @Post('category-image')
   @RequirePermissions(StorePermission.PRODUCTS_CATEGORIES_MANAGE)
   @HttpCode(HttpStatus.OK)

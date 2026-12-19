@@ -12,6 +12,10 @@ import { StoresService } from './stores.service';
 import { UploadModule } from '../upload/upload.module';
 import { StoreMember, StoreMemberSchema } from '../team/schemas/store-member.schema';
 import { SubscriptionsModule } from '../subscriptions/subscriptions.module';
+import {
+  StorefrontConfig,
+  StorefrontConfigSchema,
+} from '../storefront/schemas/storefront-config.schema';
 
 @Module({
   imports: [
@@ -26,6 +30,9 @@ import { SubscriptionsModule } from '../subscriptions/subscriptions.module';
       // the membership model. Registering the schema here keeps StoresModule free of a
       // dependency on TeamModule (the schema file itself imports only enums).
       { name: StoreMember.name, schema: StoreMemberSchema },
+      // Store removal cascades the storefront configuration row. Registered directly (like
+      // Category) so StoresModule stays independent of StorefrontModule.
+      { name: StorefrontConfig.name, schema: StorefrontConfigSchema },
     ]),
     forwardRef(() => UploadModule),
     SubscriptionsModule,

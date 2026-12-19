@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AppException } from '../../common/errors/app-exception';
 import { AppErrorCode } from '../../common/errors/error-codes.enum';
@@ -38,6 +38,57 @@ import {
   STORE_SUBDOMAIN_MAX_LENGTH,
 } from './store-subdomain.util';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
+import {
+  StorefrontConfig,
+  StorefrontConfigDocument,
+} from '../storefront/schemas/storefront-config.schema';
+
+export interface StorePhoneContactEntry {
+  phone: string;
+  label: string;
+  whatsapp: boolean;
+}
+
+function normalizePhoneContacts(entries: unknown): StorePhoneContactEntry[] {
+  if (!Array.isArray(entries)) return [];
+  const result: StorePhoneContactEntry[] = [];
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object') continue;
+    const raw = entry as Record<string, unknown>;
+    const phone = typeof raw.phone === 'string' ? raw.phone.trim() : '';
+    if (!phone) continue;
+    const label = typeof raw.label === 'string' ? raw.label.trim() : '';
+    result.push({ phone, label, whatsapp: raw.whatsapp === true });
+  }
+  return result;
+}
+
+function phoneContactsFromLegacy(
+  primary: string | undefined,
+  additional: string[] | undefined,
+  existing: unknown,
+): StorePhoneContactEntry[] {
+  const existingMeta = new Map<string, StorePhoneContactEntry>();
+  for (const entry of normalizePhoneContacts(existing)) {
+    existingMeta.set(entry.phone, entry);
+  }
+  const phones = [primary, ...(additional ?? [])]
+    .map((phone) => (typeof phone === 'string' ? phone.trim() : ''))
+    .filter(Boolean);
+  const seen = new Set<string>();
+  const result: StorePhoneContactEntry[] = [];
+  for (const phone of phones) {
+    if (seen.has(phone)) continue;
+    seen.add(phone);
+    const meta = existingMeta.get(phone);
+    result.push({
+      phone,
+      label: meta?.label ?? '',
+      whatsapp: meta?.whatsapp ?? false,
+    });
+  }
+  return result;
+}
 
 export interface SubdomainAvailability {
   value: string;
@@ -84,6 +135,11 @@ export class StoresService {
     private readonly uploadService: UploadService,
     private readonly subscriptionsService: SubscriptionsService,
     private readonly configService: ConfigService,
+    // Optional so existing DI test harnesses that construct StoresService without the
+    // storefront model keep working; at runtime StoresModule always registers it.
+    @Optional()
+    @InjectModel(StorefrontConfig.name)
+    private readonly storefrontConfigModel?: Model<StorefrontConfigDocument>,
   ) {}
 
   private r2PublicUrl(): string {
@@ -157,11 +213,28 @@ export class StoresService {
     }
     const assignedSubdomain = explicitSubdomain ?? (await this.suggestSubdomain(storeSlug));
 
+    const phoneContacts = normalizePhoneContacts((createStoreDto as any).phoneContacts);
+    const phoneMirrorSource =
+      phoneContacts.length > 0
+        ? phoneContacts
+        : phoneContactsFromLegacy(
+            createStoreDto.contactPhone,
+            createStoreDto.contactPhones,
+            [],
+          );
+
     const created = new this.storeModel({
       ...createStoreDto,
       vendorEmail,
       storeSlug,
       subdomain: assignedSubdomain,
+      phoneContacts: phoneMirrorSource,
+      ...(phoneContacts.length > 0
+        ? {
+            contactPhone: phoneContacts[0].phone,
+            contactPhones: phoneContacts.slice(1).map((entry) => entry.phone),
+          }
+        : {}),
       ownerStatus: StoreOwnerStatus.ENABLED,
       adminStatus: StoreAdminStatus.ACTIVE,
       status: StoreStatus.ACTIVE,
@@ -721,6 +794,27 @@ export class StoresService {
     if (updateStoreDto.contactEmail !== undefined) updateData.contactEmail = updateStoreDto.contactEmail;
     if (updateStoreDto.contactPhone !== undefined) updateData.contactPhone = updateStoreDto.contactPhone;
     if (updateStoreDto.contactPhones !== undefined) updateData.contactPhones = updateStoreDto.contactPhones;
+    if (updateStoreDto.phoneContacts !== undefined) {
+      const contacts = normalizePhoneContacts(updateStoreDto.phoneContacts);
+      updateData.phoneContacts = contacts;
+      if (contacts.length > 0) {
+        updateData.contactPhone = contacts[0].phone;
+        updateData.contactPhones = contacts.slice(1).map((entry) => entry.phone);
+      } else if (updateStoreDto.contactPhones === undefined) {
+        updateData.contactPhones = [];
+      }
+    } else if (
+      updateStoreDto.contactPhone !== undefined ||
+      updateStoreDto.contactPhones !== undefined
+    ) {
+      // Legacy client that only knows the string fields: keep the structured list in sync
+      // while preserving any existing service labels / WhatsApp flags for unchanged numbers.
+      updateData.phoneContacts = phoneContactsFromLegacy(
+        updateStoreDto.contactPhone ?? existing.contactPhone,
+        updateStoreDto.contactPhones ?? existing.contactPhones,
+        existing.phoneContacts,
+      );
+    }
     if (updateStoreDto.commune !== undefined) updateData.commune = updateStoreDto.commune;
     if (updateStoreDto.streetAddress !== undefined) updateData.streetAddress = updateStoreDto.streetAddress;
     if (updateStoreDto.googleMapsUrl !== undefined) updateData.googleMapsUrl = updateStoreDto.googleMapsUrl;
@@ -1075,7 +1169,7 @@ export class StoresService {
     return this.storeModel
       .find(filter)
       .select(
-        '_id storeName storeSlug subdomain description storeLogo storeLogoIcon coverImage boxesCategoryImage tagline wilaya commune streetAddress googleMapsUrl address contactEmail contactPhone contactPhones categories socialMedia status ownerStatus adminStatus totalProducts totalOrders createdAt',
+        '_id storeName storeSlug subdomain description storeLogo storeLogoIcon coverImage boxesCategoryImage tagline wilaya commune streetAddress googleMapsUrl address contactEmail contactPhone contactPhones phoneContacts categories socialMedia status ownerStatus adminStatus totalProducts totalOrders createdAt',
       )
       .sort({ createdAt: -1 })
       .limit(50)
@@ -1100,6 +1194,17 @@ export class StoresService {
     const result = await this.storeModel.findByIdAndDelete(id).exec();
     if (!result) throw new AppException(AppErrorCode.STORE_NOT_FOUND, { id });
     this.invalidateStoreCaches();
+
+    // The storefront designer configuration belongs to the store. Remove it with the store
+    // (best-effort: a cascade failure must not resurrect the already-deleted store row).
+    if (this.storefrontConfigModel) {
+      await this.storefrontConfigModel
+        .deleteMany({ storeId: new Types.ObjectId(String(result._id)) })
+        .exec()
+        .catch((err) => {
+          this.logger.warn(`Failed to delete storefront config: ${err.message}`);
+        });
+    }
 
     // The taxonomy belongs to the store. Soft-delete the whole tree so no orphan
     // category/subcategory can outlive (or later be attached to) a deleted store.

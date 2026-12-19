@@ -22,6 +22,9 @@ describe('UploadController tenancy', () => {
       uploadProductImage: jest.fn().mockResolvedValue({ key: `store/${storeId}/products/${FILE_ID}.webp` }),
       uploadProductImages: jest.fn().mockResolvedValue([]),
       uploadBoxImage: jest.fn().mockResolvedValue({ key: `store/${storeId}/boxes/${FILE_ID}.webp` }),
+      uploadStorefrontImage: jest
+        .fn()
+        .mockResolvedValue({ key: `store/${storeId}/stores/storefront/${FILE_ID}.webp` }),
     };
     const storesService = {
       findByMemberIdOrThrow: jest.fn().mockResolvedValue({ _id: storeId }),
@@ -93,6 +96,38 @@ describe('UploadController tenancy', () => {
     expect(uploadService.deleteFile).toHaveBeenCalledWith(
       `store/${STORE_A}/boxes/${FILE_ID}.webp`,
     );
+  });
+
+  it('namespaces storefront designer uploads under the session store', async () => {
+    const { controller, uploadService } = makeController();
+
+    await controller.uploadStorefrontImage({} as any, vendorReq);
+
+    expect(uploadService.uploadStorefrontImage).toHaveBeenCalledWith({}, STORE_A);
+  });
+
+  it('rejects a storefront image upload with no file', async () => {
+    const { controller, uploadService } = makeController();
+
+    await expect(
+      controller.uploadStorefrontImage(undefined as any, vendorReq),
+    ).rejects.toMatchObject({ errorCode: AppErrorCode.UPLOAD_NO_FILE_PROVIDED });
+    expect(uploadService.uploadStorefrontImage).not.toHaveBeenCalled();
+  });
+
+  it('deletes a storefront image inside the caller own store namespace only', async () => {
+    const { controller, uploadService } = makeController();
+    const ownKey = `store/${STORE_A}/stores/storefront/${FILE_ID}.webp`;
+    const otherKey = `store/${STORE_B}/stores/storefront/${FILE_ID}.webp`;
+
+    await expect(controller.deleteFile(vendorReq, ownKey)).resolves.toEqual({
+      message: 'File deleted',
+    });
+    expect(uploadService.deleteFile).toHaveBeenCalledWith(ownKey);
+
+    await expect(controller.deleteFile(vendorReq, otherKey)).rejects.toMatchObject({
+      errorCode: AppErrorCode.UPLOAD_KEY_FORBIDDEN,
+    });
   });
 
   it('rejects a batch whose summed file sizes exceed the aggregate Vercel-safe budget', async () => {

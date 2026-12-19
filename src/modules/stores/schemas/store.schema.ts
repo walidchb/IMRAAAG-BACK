@@ -1,5 +1,21 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document, Types } from 'mongoose';
+import * as mongoose from 'mongoose';
+
+export interface StorePhoneContact {
+  phone: string;
+  label: string;
+  whatsapp: boolean;
+}
+
+const StorePhoneContactSchema = new mongoose.Schema(
+  {
+    phone: { type: String, required: true, trim: true },
+    label: { type: String, default: '', trim: true },
+    whatsapp: { type: Boolean, default: false },
+  },
+  { _id: false },
+);
 import {
   StoreAdminStatus,
   StoreOwnerStatus,
@@ -72,6 +88,13 @@ export class Store {
 
   @Prop({ type: [String], default: [] })
   contactPhones: string[];
+
+  /**
+   * Structured phone entries: phone + optional free-text service label + WhatsApp flag.
+   * `contactPhone` / `contactPhones` remain the legacy string mirrors (first entry / the rest).
+   */
+  @Prop({ type: [StorePhoneContactSchema], default: [] })
+  phoneContacts: StorePhoneContact[];
 
   @Prop()
   wilaya: string;

@@ -294,6 +294,34 @@ export class ProductsService {
     return saved;
   }
 
+  /**
+   * Parses the bounded `ids` query parameter used by storefront homepage sections.
+   * Returns `null` when the parameter is absent; rejects invalid tokens or more than 24 ids
+   * with `VALIDATION_INVALID_VALUE` rather than silently widening/narrowing the scan.
+   */
+  private parsePublicIdsFilter(raw?: string): Types.ObjectId[] | null {
+    if (raw === undefined) return null;
+    const tokens = String(raw)
+      .split(',')
+      .map((token) => token.trim())
+      .filter(Boolean);
+    if (tokens.length === 0 || tokens.length > 24) {
+      throw new AppException(AppErrorCode.VALIDATION_INVALID_VALUE, { field: 'ids' });
+    }
+    const seen = new Set<string>();
+    const ids: Types.ObjectId[] = [];
+    for (const token of tokens) {
+      if (!/^[0-9a-fA-F]{24}$/.test(token) || !Types.ObjectId.isValid(token)) {
+        throw new AppException(AppErrorCode.VALIDATION_INVALID_VALUE, { field: 'ids' });
+      }
+      const key = token.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      ids.push(new Types.ObjectId(token));
+    }
+    return ids;
+  }
+
   async findAll(query: ProductQueryDto): Promise<CursorPaginatedResult<Product>> {
     const filter: Record<string, any> = { published: true, ...NOT_ARCHIVED_PRODUCT_FILTER };
 
@@ -317,6 +345,47 @@ export class ProductsService {
       filter.price = {};
       if (query.minPrice !== undefined) filter.price.$gte = query.minPrice;
       if (query.maxPrice !== undefined) filter.price.$lte = query.maxPrice;
+    }
+
+    const requestedIds = this.parsePublicIdsFilter(query.ids);
+    if (requestedIds) {
+      // Bounded by-id lookup (manual Product Collection + Promo Banner resolution). All
+      // existing public filters (published, non-archived, store availability, category,
+      // price) still apply; unpublished/archived/foreign-store rows are simply omitted.
+      // Requested order is restored after the query, so cursor/search/sort are irrelevant.
+      filter._id = { $in: requestedIds };
+      const effectiveLimit = Math.min(query.limit || requestedIds.length, requestedIds.length);
+      const items = await this.productModel
+        .find(filter)
+        .select('-vendorEmail -vendorId -archivedBy')
+        .populate('category', 'nameEn nameAr nameFr slug image isPublished')
+        .populate('subCategory', 'nameEn nameAr nameFr slug isPublished categoryId')
+        .lean()
+        .exec();
+
+      const byId = new Map<string, any>();
+      for (const item of items as any[]) {
+        byId.set(String(item?._id ?? '').toLowerCase(), item);
+      }
+      const ordered = requestedIds
+        .map((id) => byId.get(id.toHexString().toLowerCase()))
+        .filter(Boolean)
+        .slice(0, effectiveLimit) as any[];
+
+      const now = new Date();
+      await this.attachVariantSummaries(ordered, now);
+      for (const item of ordered) {
+        item.price = resolveProductPrice(
+          {
+            price: item.price ?? 0,
+            originalPrice: item.originalPrice ?? 0,
+            promoStartsAt: item.promoStartsAt,
+            promoEndsAt: item.promoEndsAt,
+          },
+          now,
+        ).price;
+      }
+      return { products: ordered as Product[], nextCursor: null, hasMore: false };
     }
 
     const sortMapping: Record<string, any> = {

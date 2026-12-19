@@ -842,4 +842,104 @@ describe('ProductsService', () => {
       expect(suggestions[1].image).toBeNull();
     });
   });
+
+  describe('findAll() - bounded ids lookup (homepage sections)', () => {
+    const idA = new Types.ObjectId().toHexString();
+    const idB = new Types.ObjectId().toHexString();
+    const idC = new Types.ObjectId().toHexString();
+    const productWithId = (id: string, extra: Record<string, unknown> = {}) =>
+      ownedProduct({ _id: new Types.ObjectId(id), price: 100, ...extra });
+
+    it('queries _id $in, keeps public filters, restores requested order and disables cursor/sort', async () => {
+      productModel.find.mockReturnValue(
+        query([productWithId(idB, { price: 200 }), productWithId(idC), productWithId(idA)]),
+      );
+
+      const result = await service.findAll({
+        storeId: VENDOR_STORE_ID.toString(),
+        ids: `${idA},${idB},${idC}`,
+        sortBy: 'price_asc',
+        cursor: 'not-json',
+      } as any);
+
+      const filter = productModel.find.mock.calls[0][0];
+      expect(filter.published).toBe(true);
+      expect(filter.storeId).toEqual(VENDOR_STORE_ID);
+      expect(filter._id.$in).toEqual([
+        new Types.ObjectId(idA),
+        new Types.ObjectId(idB),
+        new Types.ObjectId(idC),
+      ]);
+      expect(filter.$and).toBeUndefined();
+      expect(result.products.map((p: any) => String(p._id))).toEqual([idA, idB, idC]);
+      expect((result.products[1] as any).price).toBe(200);
+      expect(result.nextCursor).toBeNull();
+      expect(result.hasMore).toBe(false);
+
+      const chain = productModel.find.mock.results[0].value;
+      expect(chain.sort).not.toHaveBeenCalled();
+      expect(chain.limit).not.toHaveBeenCalled();
+    });
+
+    it('omits missing products (query returns fewer) while preserving the requested order', async () => {
+      productModel.find.mockReturnValue(
+        query([productWithId(idC), productWithId(idA)]),
+      );
+
+      const result = await service.findAll({ ids: `${idA},${idB},${idC}` } as any);
+
+      expect(result.products.map((p: any) => String(p._id))).toEqual([idA, idC]);
+      expect(result.hasMore).toBe(false);
+    });
+
+    it('dedupes ids preserving order and clamps the effective limit to the id count', async () => {
+      productModel.find.mockReturnValue(
+        query([productWithId(idB), productWithId(idA)]),
+      );
+
+      const result = await service.findAll({
+        ids: `${idA},${idB},${idA}`,
+        limit: 1,
+      } as any);
+
+      const filter = productModel.find.mock.calls[0][0];
+      expect(filter._id.$in).toEqual([
+        new Types.ObjectId(idA),
+        new Types.ObjectId(idB),
+      ]);
+      expect(result.products.map((p: any) => String(p._id))).toEqual([idA]);
+    });
+
+    it('rejects invalid tokens, empty ids and more than 24 ids before querying', async () => {
+      await expect(service.findAll({ ids: 'not-an-id' } as any)).rejects.toMatchObject({
+        errorCode: AppErrorCode.VALIDATION_INVALID_VALUE,
+      });
+      await expect(service.findAll({ ids: ',,' } as any)).rejects.toMatchObject({
+        errorCode: AppErrorCode.VALIDATION_INVALID_VALUE,
+      });
+      const tooMany = Array.from({ length: 25 }, (_, i) =>
+        i.toString(16).padStart(24, '0'),
+      ).join(',');
+      await expect(service.findAll({ ids: tooMany } as any)).rejects.toMatchObject({
+        errorCode: AppErrorCode.VALIDATION_INVALID_VALUE,
+      });
+      expect(productModel.find).not.toHaveBeenCalled();
+    });
+
+    it('leaves the normal cursor-based listing unchanged when ids is absent', async () => {
+      productModel.find.mockReturnValue(
+        query([ownedProduct({ _id: new Types.ObjectId(idA), createdAt: new Date() })]),
+      );
+
+      const result = await service.findAll({ limit: 10 } as any);
+
+      const chain = productModel.find.mock.results[0].value;
+      expect(chain.sort).toHaveBeenCalled();
+      expect(chain.limit).toHaveBeenCalledWith(11);
+      expect(result.nextCursor).toEqual(
+        expect.objectContaining({ _id: idA }),
+      );
+      expect(result.hasMore).toBe(false);
+    });
+  });
 });

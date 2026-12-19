@@ -29,6 +29,7 @@ import { Box } from '../../boxes/schemas/box.schema';
 import { Order } from '../../orders/schemas/order.schema';
 import { PosHold } from '../../orders/schemas/pos-hold.schema';
 import { PromoCode } from '../../promo-codes/schemas/promo-code.schema';
+import { StorefrontConfig } from '../../storefront/schemas/storefront-config.schema';
 import { Category } from '../../categories/schemas/category.schema';
 import { SubCategory } from '../../categories/schemas/sub-category.schema';
 import { DeliveryConfig } from '../../delivery/schemas/delivery-config.schema';
@@ -84,6 +85,7 @@ export interface SellerDeletionPreviewCounts {
   orders: number;
   boxes: number;
   promoCodes: number;
+  storefrontConfigs: number;
   categories: number;
   subscriptions: number;
   teamMembers: number;
@@ -110,6 +112,7 @@ export interface SellerDeletionCounts {
   orders: number;
   boxes: number;
   promoCodes: number;
+  storefrontConfigs: number;
   categories: number;
   subscriptions: number;
   teamMembers: number;
@@ -172,6 +175,8 @@ export class AdminSellerDeletionService {
     @InjectModel(Order.name) private readonly orderModel: Model<any>,
     @InjectModel(PosHold.name) private readonly posHoldModel: Model<any>,
     @InjectModel(PromoCode.name) private readonly promoCodeModel: Model<any>,
+    @InjectModel(StorefrontConfig.name)
+    private readonly storefrontConfigModel: Model<any>,
     @InjectModel(Category.name) private readonly categoryModel: Model<any>,
     @InjectModel(SubCategory.name)
     private readonly subCategoryModel: Model<any>,
@@ -653,6 +658,7 @@ export class AdminSellerDeletionService {
       orders,
       boxes,
       promoCodes,
+      storefrontConfigs,
       categories,
       subscriptions,
       teamMembers,
@@ -663,6 +669,7 @@ export class AdminSellerDeletionService {
       this.orderModel.countDocuments(storeScopedFilter(scope)).exec(),
       this.boxModel.countDocuments(storeScopedFilter(scope)).exec(),
       this.promoCodeModel.countDocuments(storeIdOnlyFilter(scope)).exec(),
+      this.storefrontConfigModel.countDocuments(storeIdOnlyFilter(scope)).exec(),
       this.categoryModel.countDocuments(storeIdOnlyFilter(scope)).exec(),
       this.subscriptionModel.countDocuments(storeIdOnlyFilter(scope)).exec(),
       this.storeMemberModel.countDocuments(storeMemberOwnedFilter(scope)).exec(),
@@ -675,6 +682,7 @@ export class AdminSellerDeletionService {
       orders,
       boxes,
       promoCodes,
+      storefrontConfigs,
       categories,
       subscriptions,
       teamMembers,
@@ -706,6 +714,7 @@ export class AdminSellerDeletionService {
       orders: 0,
       boxes: 0,
       promoCodes: 0,
+      storefrontConfigs: 0,
       categories: 0,
       subscriptions: 0,
       teamMembers: 0,
@@ -731,6 +740,10 @@ export class AdminSellerDeletionService {
     // 8–13: commerce rows.
     counts.boxes = await this.deleteManyBatched(this.boxModel, storeFilter);
     counts.promoCodes = await this.deleteManyBatched(this.promoCodeModel, storeOnlyFilter);
+    counts.storefrontConfigs = await this.deleteManyBatched(
+      this.storefrontConfigModel,
+      storeOnlyFilter,
+    );
     await this.deleteManyBatched(this.parcelStatusModel, storeOnlyFilter);
     await this.deleteManyBatched(this.posHoldModel, storeOnlyFilter);
     counts.orders = await this.deleteManyBatched(this.orderModel, storeFilter);
@@ -864,6 +877,7 @@ export class AdminSellerDeletionService {
       ['productoptions', this.optionModel, storeOnly],
       ['boxes', this.boxModel, storeScoped],
       ['promocodes', this.promoCodeModel, storeOnly],
+      ['storefrontconfigs', this.storefrontConfigModel, storeOnly],
       ['deliveryparcelstatuses', this.parcelStatusModel, storeOnly],
       ['posholds', this.posHoldModel, storeOnly],
       ['orders', this.orderModel, storeScoped],

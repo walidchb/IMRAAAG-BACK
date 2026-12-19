@@ -166,6 +166,18 @@ export class UploadService {
   }
 
   /**
+   * One optimized WebP for a storefront designer asset (hero slide, image-with-text, promo
+   * banner). Bounded to 1920px wide; no derivatives are generated, so the thumbnail/medium/
+   * large fields fall back to the main URL like category and box uploads.
+   */
+  async uploadStorefrontImage(file: Express.Multer.File, scope: string): Promise<UploadResult> {
+    this.validateFile(file);
+    const folder = IMAGE_CONFIG.folders.storefront;
+    const maxWidth = IMAGE_CONFIG.maxWidths.storefront;
+    return this.processUpload(file, folder, [], maxWidth, scope);
+  }
+
+  /**
    * A single optimized WebP used as a subscription plan's icon. Plans render one small image,
    * so no derivatives are generated.
    */

@@ -50,6 +50,10 @@ import { Box, BoxSchema } from '../../boxes/schemas/box.schema';
 import { Order, OrderSchema } from '../../orders/schemas/order.schema';
 import { PosHold, PosHoldSchema } from '../../orders/schemas/pos-hold.schema';
 import { PromoCode, PromoCodeSchema } from '../../promo-codes/schemas/promo-code.schema';
+import {
+  StorefrontConfig,
+  StorefrontConfigSchema,
+} from '../../storefront/schemas/storefront-config.schema';
 import { Category, CategorySchema } from '../../categories/schemas/category.schema';
 import {
   SubCategory,
@@ -124,6 +128,7 @@ import { AuditLog, AuditLogSchema } from '../../audit/schemas/audit-log.schema';
       { name: Order.name, schema: OrderSchema },
       { name: PosHold.name, schema: PosHoldSchema },
       { name: PromoCode.name, schema: PromoCodeSchema },
+      { name: StorefrontConfig.name, schema: StorefrontConfigSchema },
       { name: Category.name, schema: CategorySchema },
       { name: SubCategory.name, schema: SubCategorySchema },
       { name: DeliveryConfig.name, schema: DeliveryConfigSchema },

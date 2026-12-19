@@ -96,6 +96,31 @@ describe('UpdateStoreDto - optional attributes tolerate empty strings', () => {
     expect(dto.googleMapsUrl).toBeNull();
     await expect(validate(dto)).resolves.toHaveLength(0);
   });
+
+  it('accepts structured phone contacts with label and WhatsApp flag', async () => {
+    const dto = plainToInstance(UpdateStoreDto, {
+      ...validVendorEdit,
+      phoneContacts: [
+        { phone: '0551234567', label: 'Customer service', whatsapp: true },
+        { phone: '0661234567', label: '', whatsapp: false },
+      ],
+    });
+    await expect(validate(dto)).resolves.toHaveLength(0);
+  });
+
+  it('rejects a phone contact with an empty phone or an over-long label', async () => {
+    const emptyPhone = plainToInstance(UpdateStoreDto, {
+      ...validVendorEdit,
+      phoneContacts: [{ phone: '', label: 'Service', whatsapp: true }],
+    });
+    expect((await validate(emptyPhone)).some((e) => e.property === 'phoneContacts')).toBe(true);
+
+    const longLabel = plainToInstance(UpdateStoreDto, {
+      ...validVendorEdit,
+      phoneContacts: [{ phone: '0551234567', label: 'x'.repeat(61), whatsapp: true }],
+    });
+    expect((await validate(longLabel)).some((e) => e.property === 'phoneContacts')).toBe(true);
+  });
 });
 
 describe('CreateStoreDto - mandatory contact identity', () => {
