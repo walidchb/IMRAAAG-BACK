@@ -17,6 +17,8 @@ export interface BoxListItem {
   price: number;
   requiredQuantity: number;
   allowDuplicates: boolean;
+  allowSameProduct: boolean;
+  maxPerProduct: number | null;
   published: boolean;
   isArchived: boolean;
   eligibleProductCount: number;
@@ -69,6 +71,8 @@ export interface BoxPublicDetail extends BoxSummary {
   images: string[];
   worstReferenceTotal: number | null;
   allowDuplicates: boolean;
+  allowSameProduct: boolean;
+  maxPerProduct: number | null;
   eligibleItems: BoxPublicEligibleVariant[];
 }
 

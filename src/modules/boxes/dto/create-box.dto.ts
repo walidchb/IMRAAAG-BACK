@@ -105,6 +105,18 @@ export class CreateBoxDto {
   @IsBoolean()
   allowDuplicates?: boolean;
 
+  @ApiPropertyOptional({ default: true, description: 'Allow one product to fill several units' })
+  @IsOptional()
+  @IsBoolean()
+  allowSameProduct?: boolean;
+
+  @ApiPropertyOptional({ description: 'Maximum units per product (1–50); null = no extra cap' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  maxPerProduct?: number | null;
+
   @ApiPropertyOptional({ default: false, description: 'Publish immediately' })
   @IsOptional()
   @IsBoolean()

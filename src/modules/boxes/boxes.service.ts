@@ -16,10 +16,13 @@ import { UpdateBoxDto } from './dto/update-box.dto';
 import { BoxQueryDto, VendorBoxQueryDto } from './dto/box-query.dto';
 import { BoxSelectionDto } from './dto/box-selection.dto';
 import {
-  availableBoxes,
+  availableBoxesForUnits,
   bestReferenceTotal,
+  BoxPricingConstraints,
   BoxPricingEligibilityEntry,
   BoxUnitAvailability,
+  maxReachableQuantity,
+  productSelectionExceeded,
   selectionAvailableBoxes,
   selectionIssues,
   selectionReferenceTotal,
@@ -58,6 +61,16 @@ function fillLanguages(
 /** Module-local copy: `escapeRegex` is private to `ProductsService`. */
 function escapeRegex(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function pricingConstraintsForBox(doc: any): BoxPricingConstraints {
+  return {
+    allowSameProduct: doc?.allowSameProduct !== false,
+    maxPerProduct:
+      typeof doc?.maxPerProduct === 'number' && doc.maxPerProduct >= 1
+        ? Math.floor(doc.maxPerProduct)
+        : null,
+  };
 }
 
 interface ResolvedVariant {
@@ -144,6 +157,9 @@ export class BoxesService {
     }
 
     const allowDuplicates = dto.allowDuplicates ?? true;
+    const allowSameProduct = dto.allowSameProduct ?? true;
+    // A per-product cap is meaningless when one unit per product is already enforced.
+    const maxPerProduct = allowSameProduct ? dto.maxPerProduct ?? null : null;
     const resolved = await this.loadEligibility(storeId, dto.eligibleItems, {
       strict: true,
     });
@@ -155,6 +171,8 @@ export class BoxesService {
       price: dto.price,
       requiredQuantity: dto.requiredQuantity,
       allowDuplicates,
+      allowSameProduct,
+      maxPerProduct,
     };
     if (dto.published === true) {
       this.assertPublishable(boxLike, resolved);
@@ -176,6 +194,8 @@ export class BoxesService {
       price: dto.price,
       requiredQuantity: dto.requiredQuantity,
       allowDuplicates,
+      allowSameProduct,
+      maxPerProduct,
       published: dto.published === true,
       isArchived: false,
       archivedAt: null,
@@ -263,6 +283,22 @@ export class BoxesService {
     if (dto.allowDuplicates !== undefined) {
       updateData.allowDuplicates = dto.allowDuplicates;
     }
+    const existingAllowSameProduct = existing!.allowSameProduct !== false;
+    const nextAllowSameProduct =
+      dto.allowSameProduct !== undefined
+        ? dto.allowSameProduct
+        : existingAllowSameProduct;
+    const nextMaxPerProduct = !nextAllowSameProduct
+      ? null
+      : dto.maxPerProduct !== undefined
+        ? dto.maxPerProduct
+        : existing!.maxPerProduct ?? null;
+    if (dto.allowSameProduct !== undefined) {
+      updateData.allowSameProduct = dto.allowSameProduct;
+    }
+    if (dto.maxPerProduct !== undefined || dto.allowSameProduct === false) {
+      updateData.maxPerProduct = nextMaxPerProduct;
+    }
     if (dto.published !== undefined) updateData.published = dto.published;
     if (dto.eligibleItems !== undefined) {
       updateData.eligibleItems = this.toEligibleDocs(dto.eligibleItems);
@@ -277,7 +313,9 @@ export class BoxesService {
       dto.published === true ||
       dto.eligibleItems !== undefined ||
       dto.requiredQuantity !== undefined ||
-      dto.allowDuplicates !== undefined;
+      dto.allowDuplicates !== undefined ||
+      dto.allowSameProduct !== undefined ||
+      dto.maxPerProduct !== undefined;
     let resolvedForUpdate: ResolvedEligibility | null = null;
     const effectiveEligibilitySource: Array<{ productId: string; variantIds: string[] }> =
       (dto.eligibleItems ?? existing!.eligibleItems ?? []).map((item: any) => ({
@@ -309,6 +347,8 @@ export class BoxesService {
             dto.allowDuplicates !== undefined
               ? dto.allowDuplicates
               : existing!.allowDuplicates,
+          allowSameProduct: nextAllowSameProduct,
+          maxPerProduct: nextMaxPerProduct,
         },
         resolvedForUpdate,
       );
@@ -395,15 +435,21 @@ export class BoxesService {
       doc.eligibleItems ?? [],
       { strict: false },
     );
-    const boxes = availableBoxes(
-      resolved.units.map((u) => u.available),
+    const constraints = pricingConstraintsForBox(doc);
+    const boxes = availableBoxesForUnits(
+      resolved.units,
       doc.requiredQuantity,
       doc.allowDuplicates,
+      constraints,
     );
     const publishIssues = [...resolved.publishIssues];
     if (
-      doc.allowDuplicates === false &&
-      resolved.publishableVariantCount < doc.requiredQuantity
+      maxReachableQuantity(
+        this.publishableUnits(resolved, doc.requiredQuantity),
+        doc.requiredQuantity,
+        doc.allowDuplicates,
+        constraints,
+      ) < doc.requiredQuantity
     ) {
       publishIssues.push({ code: AppErrorCode.BOX_REQUIRED_QUANTITY_UNREACHABLE });
     }
@@ -443,6 +489,8 @@ export class BoxesService {
       price: doc.price,
       requiredQuantity: doc.requiredQuantity,
       allowDuplicates: doc.allowDuplicates !== false,
+      allowSameProduct: doc.allowSameProduct !== false,
+      maxPerProduct: constraints.maxPerProduct ?? null,
       published: doc.published === true,
       isArchived: doc.isArchived === true,
       eligibleProductCount: resolved.products.length,
@@ -452,11 +500,13 @@ export class BoxesService {
         resolved.units,
         doc.requiredQuantity,
         doc.allowDuplicates,
+        constraints,
       ),
       worstReferenceTotal: worstReferenceTotal(
         resolved.units,
         doc.requiredQuantity,
         doc.allowDuplicates,
+        constraints,
       ),
       eligibleItems,
       publishIssues,
@@ -498,6 +548,8 @@ export class BoxesService {
       price: original.price,
       requiredQuantity: original.requiredQuantity,
       allowDuplicates: original.allowDuplicates !== false,
+      allowSameProduct: original.allowSameProduct !== false,
+      maxPerProduct: original.maxPerProduct ?? null,
       published: false,
       isArchived: false,
       archivedAt: null,
@@ -793,6 +845,7 @@ export class BoxesService {
 
     const eligibleItems: BoxPublicDetail['eligibleItems'] = [];
     const units: BoxUnitAvailability[] = [];
+    const constraints = pricingConstraintsForBox(doc);
 
     for (const product of resolved.products) {
       if (!product.productPublished || product.productArchived) continue;
@@ -801,6 +854,13 @@ export class BoxesService {
         units.push({
           unitPrice: variant.unitPrice,
           available: variant.available,
+          variantId: variant.variantId,
+          productId: product.productId,
+          isActive: variant.isActive,
+          isDeleted: variant.isDeleted,
+          isAvailable: variant.available > 0,
+          productPublished: product.productPublished,
+          productArchived: product.productArchived,
         });
         eligibleItems.push({
           productId: product.productId,
@@ -825,16 +885,19 @@ export class BoxesService {
       units,
       doc.requiredQuantity,
       doc.allowDuplicates,
+      constraints,
     );
     const worst = worstReferenceTotal(
       units,
       doc.requiredQuantity,
       doc.allowDuplicates,
+      constraints,
     );
-    const boxes = availableBoxes(
-      units.map((u) => u.available),
+    const boxes = availableBoxesForUnits(
+      units,
       doc.requiredQuantity,
       doc.allowDuplicates,
+      constraints,
     );
 
     return {
@@ -853,6 +916,8 @@ export class BoxesService {
       isAvailable: boxes > 0,
       eligibleVariantCount: eligibleItems.length,
       allowDuplicates: doc.allowDuplicates !== false,
+      allowSameProduct: doc.allowSameProduct !== false,
+      maxPerProduct: constraints.maxPerProduct ?? null,
       storeName: store?.storeName ?? '',
       storeSlug: store?.storeSlug ?? '',
       descriptionEn: doc.descriptionEn,
@@ -895,6 +960,7 @@ export class BoxesService {
         price: doc.price,
         requiredQuantity: doc.requiredQuantity,
         allowDuplicates: doc.allowDuplicates !== false,
+        ...pricingConstraintsForBox(doc),
         storeId,
         published: doc.published === true,
         isArchived: doc.isArchived === true,
@@ -1100,6 +1166,20 @@ export class BoxesService {
             issues.add('BOX_SELECTION_INVALID');
           }
         } else {
+          issues.add('BOX_SELECTION_INVALID');
+        }
+        const productIdByVariant = new Map<string, string>();
+        for (const [variantId, variant] of variantById) {
+          productIdByVariant.set(variantId, variant.productId);
+        }
+        if (
+          productSelectionExceeded(
+            selections,
+            productIdByVariant,
+            doc.requiredQuantity,
+            pricingConstraintsForBox(doc),
+          )
+        ) {
           issues.add('BOX_SELECTION_INVALID');
         }
       }
@@ -1515,7 +1595,23 @@ export class BoxesService {
         });
 
         if (isActive && !isDeleted) {
-          units.push({ unitPrice, available });
+          units.push({
+            unitPrice,
+            available,
+            variantId,
+            productId,
+            isActive,
+            isDeleted,
+            isDisabled: false,
+            isAvailable:
+              isActive &&
+              !isDeleted &&
+              productPublished &&
+              !productArchived &&
+              available > 0,
+            productPublished,
+            productArchived,
+          });
         }
       }
 
@@ -1547,6 +1643,32 @@ export class BoxesService {
     };
   }
 
+  private publishableUnits(
+    resolved: ResolvedEligibility,
+    requiredQuantity: number,
+  ): BoxUnitAvailability[] {
+    const units: BoxUnitAvailability[] = [];
+    for (const product of resolved.products) {
+      if (!product.productPublished || product.productArchived) continue;
+      for (const variant of product.variants) {
+        if (!variant.isActive || variant.isDeleted) continue;
+        units.push({
+          unitPrice: variant.unitPrice,
+          available: requiredQuantity,
+          variantId: variant.variantId,
+          productId: product.productId,
+          isActive: true,
+          isDeleted: false,
+          isDisabled: false,
+          isAvailable: true,
+          productPublished: true,
+          productArchived: false,
+        });
+      }
+    }
+    return units;
+  }
+
   private assertPublishable(
     box: {
       image?: string;
@@ -1556,6 +1678,8 @@ export class BoxesService {
       price: number;
       requiredQuantity: number;
       allowDuplicates: boolean;
+      allowSameProduct?: boolean;
+      maxPerProduct?: number | null;
     },
     resolved: ResolvedEligibility,
   ): void {
@@ -1579,10 +1703,16 @@ export class BoxesService {
         variantId: issue.variantId,
       });
     }
-    if (
-      box.allowDuplicates === false &&
-      resolved.publishableVariantCount < box.requiredQuantity
-    ) {
+    const reachable = maxReachableQuantity(
+      this.publishableUnits(resolved, box.requiredQuantity),
+      box.requiredQuantity,
+      box.allowDuplicates,
+      {
+        allowSameProduct: box.allowSameProduct,
+        maxPerProduct: box.maxPerProduct,
+      },
+    );
+    if (reachable < box.requiredQuantity) {
       throw new AppException(AppErrorCode.BOX_REQUIRED_QUANTITY_UNREACHABLE, {
         requiredQuantity: box.requiredQuantity,
         variantCount: resolved.publishableVariantCount,
@@ -1624,7 +1754,7 @@ export class BoxesService {
     const products = productIds.length
       ? await this.productModel
           .find({ _id: { $in: productIds } })
-          .select('price originalPrice promoStartsAt promoEndsAt')
+          .select('price originalPrice promoStartsAt promoEndsAt published isArchived')
           .lean()
           .exec()
       : [];
@@ -1643,28 +1773,37 @@ export class BoxesService {
       for (const variantId of item.variantIds ?? []) {
         const id = String(variantId);
         const snap = composition.snapshots.get(id);
-        const product = snap
-          ? composition.productById.get(String(snap.productId))
-          : undefined;
+        if (!snap || snap.isActive === false || snap.isDeleted === true) continue;
+        const product = composition.productById.get(String(snap.productId));
+        if (!product || product.published !== true || product.isArchived === true) {
+          continue;
+        }
+        const available = composition.availability.get(id) ?? 0;
         units.push({
           unitPrice: resolveUnitPrice(
             {
-              price: product?.price ?? 0,
-              originalPrice: product?.originalPrice ?? 0,
-              promoStartsAt: product?.promoStartsAt,
-              promoEndsAt: product?.promoEndsAt,
+              price: product.price ?? 0,
+              originalPrice: product.originalPrice ?? 0,
+              promoStartsAt: product.promoStartsAt,
+              promoEndsAt: product.promoEndsAt,
             },
-            snap
-              ? {
-                  priceOverride: snap.priceOverride ?? null,
-                  compareAtPrice: snap.compareAtPrice ?? null,
-                  promoStartsAt: snap.promoStartsAt,
-                  promoEndsAt: snap.promoEndsAt,
-                }
-              : null,
+            {
+              priceOverride: snap.priceOverride ?? null,
+              compareAtPrice: snap.compareAtPrice ?? null,
+              promoStartsAt: snap.promoStartsAt,
+              promoEndsAt: snap.promoEndsAt,
+            },
             now,
           ).price,
-          available: composition.availability.get(id) ?? 0,
+          available,
+          variantId: id,
+          productId: String(snap.productId),
+          isActive: true,
+          isDeleted: false,
+          isDisabled: false,
+          isAvailable: available > 0,
+          productPublished: true,
+          productArchived: false,
         });
       }
     }
@@ -1673,6 +1812,7 @@ export class BoxesService {
 
   private toListItem(doc: any, composition: BoxComposition): BoxListItem {
     const units = this.unitsForBox(doc, composition);
+    const constraints = pricingConstraintsForBox(doc);
     return {
       _id: String(doc._id),
       slug: doc.slug,
@@ -1686,6 +1826,8 @@ export class BoxesService {
       price: doc.price,
       requiredQuantity: doc.requiredQuantity,
       allowDuplicates: doc.allowDuplicates !== false,
+      allowSameProduct: doc.allowSameProduct !== false,
+      maxPerProduct: constraints.maxPerProduct ?? null,
       published: doc.published === true,
       isArchived: doc.isArchived === true,
       eligibleProductCount: (doc.eligibleItems ?? []).length,
@@ -1693,10 +1835,11 @@ export class BoxesService {
         (sum: number, item: any) => sum + (item.variantIds?.length ?? 0),
         0,
       ),
-      availableBoxes: availableBoxes(
-        units.map((u) => u.available),
+      availableBoxes: availableBoxesForUnits(
+        units,
         doc.requiredQuantity,
         doc.allowDuplicates,
+        constraints,
       ),
       updatedAt: this.toIso(doc.updatedAt),
       createdAt: this.toIso(doc.createdAt),
@@ -1708,10 +1851,12 @@ export class BoxesService {
     composition: BoxComposition,
   ): BoxSummary {
     const units = this.unitsForBox(doc, composition);
-    const boxes = availableBoxes(
-      units.map((u) => u.available),
+    const constraints = pricingConstraintsForBox(doc);
+    const boxes = availableBoxesForUnits(
+      units,
       doc.requiredQuantity,
       doc.allowDuplicates,
+      constraints,
     );
     return {
       _id: String(doc._id),
@@ -1727,6 +1872,7 @@ export class BoxesService {
         units,
         doc.requiredQuantity,
         doc.allowDuplicates,
+        constraints,
       ),
       availableBoxes: boxes,
       isAvailable: boxes > 0,

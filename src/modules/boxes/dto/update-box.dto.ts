@@ -88,6 +88,18 @@ export class UpdateBoxDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsBoolean()
+  allowSameProduct?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  maxPerProduct?: number | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
   published?: boolean;
 
   @ApiPropertyOptional({ type: [BoxEligibleItemDto] })

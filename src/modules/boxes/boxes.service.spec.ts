@@ -203,6 +203,50 @@ describe('BoxesService', () => {
       });
     });
 
+    it('stores the same-product constraints and drops a cap when same-product repeats are off', async () => {
+      await service.create(
+        {
+          ...validDto(),
+          allowSameProduct: true,
+          maxPerProduct: 2,
+        } as any,
+        store,
+      );
+      expect(boxModel.mock.calls[0][0]).toMatchObject({
+        allowSameProduct: true,
+        maxPerProduct: 2,
+      });
+
+      boxModel.mockClear();
+      await service.create(
+        {
+          ...validDto(),
+          allowSameProduct: false,
+          maxPerProduct: 2,
+        } as any,
+        store,
+      );
+      expect(boxModel.mock.calls[0][0]).toMatchObject({
+        allowSameProduct: false,
+        maxPerProduct: null,
+      });
+    });
+
+    it('rejects publishing when one-product-per-unit constraints cannot fill the Box', async () => {
+      await expect(
+        service.create(
+          {
+            ...validDto(),
+            published: true,
+            allowSameProduct: false,
+          } as any,
+          store,
+        ),
+      ).rejects.toMatchObject({
+        errorCode: AppErrorCode.BOX_REQUIRED_QUANTITY_UNREACHABLE,
+      });
+    });
+
     it('rejects an unreachable requiredQuantity when duplicates are off', async () => {
       variantsService.snapshotsForVariants.mockResolvedValue(
         new Map([[String(variantId1), snapshot(variantId1)]]),
@@ -250,6 +294,33 @@ describe('BoxesService', () => {
           store,
         ),
       ).rejects.toMatchObject({ errorCode: AppErrorCode.BOX_CONFLICT });
+    });
+
+    it('clears maxPerProduct when allowSameProduct is turned off', async () => {
+      boxModel.findById.mockReturnValue(
+        query(boxDoc({ published: false, allowSameProduct: true, maxPerProduct: 2 })),
+      );
+      boxModel.findOneAndUpdate.mockReturnValue(
+        query(boxDoc({ published: false, allowSameProduct: false, maxPerProduct: null })),
+      );
+
+      await service.update('box-id', { allowSameProduct: false } as any, store);
+
+      const update = boxModel.findOneAndUpdate.mock.calls[0][1].$set;
+      expect(update).toMatchObject({
+        allowSameProduct: false,
+        maxPerProduct: null,
+      });
+    });
+
+    it('refuses a published Box edit that makes its item count unreachable', async () => {
+      boxModel.findById.mockReturnValue(query(boxDoc()));
+      await expect(
+        service.update('box-id', { allowSameProduct: false } as any, store),
+      ).rejects.toMatchObject({
+        errorCode: AppErrorCode.BOX_REQUIRED_QUANTITY_UNREACHABLE,
+      });
+      expect(boxModel.findOneAndUpdate).not.toHaveBeenCalled();
     });
 
     it('rejects clearing every image', async () => {
@@ -452,6 +523,80 @@ describe('BoxesService', () => {
       expect(boxModel.findOneAndUpdate).not.toHaveBeenCalled();
       expect(boxModel.findOneAndDelete).not.toHaveBeenCalled();
       expect(boxModel).not.toHaveBeenCalled();
+    });
+
+    it('rejects two variants of the same product when allowSameProduct is off', async () => {
+      const doc = boxDoc({ allowSameProduct: false });
+      const slugId = `${doc.slug}--${String(doc._id).slice(-8)}`;
+      boxModel.findOne.mockReturnValue(query(doc));
+
+      const result = await service.validateSelection(slugId, [
+        { variantId: String(variantId1), quantity: 1 },
+        { variantId: String(variantId2), quantity: 1 },
+      ]);
+      expect(result.valid).toBe(false);
+      expect(result.issues).toContain('BOX_SELECTION_INVALID');
+    });
+  });
+
+  describe('resolveForCart', () => {
+    it('flags selections that exceed the Box per-product rule and accepts a valid split', async () => {
+      const productId2 = new Types.ObjectId();
+      const variantId3 = new Types.ObjectId();
+      const doc = boxDoc({
+        allowSameProduct: false,
+        eligibleItems: [
+          { productId, variantIds: [variantId1, variantId2] },
+          { productId: productId2, variantIds: [variantId3] },
+        ],
+      });
+      boxModel.find.mockReturnValue(query([doc]));
+      productModel.find.mockReturnValue(
+        query([product(), product({ _id: productId2, nameEn: 'Khimar' })]),
+      );
+      variantsService.snapshotsForVariants.mockResolvedValue(
+        new Map([
+          [String(variantId1), snapshot(variantId1)],
+          [String(variantId2), snapshot(variantId2)],
+          [
+            String(variantId3),
+            snapshot(variantId3, { productId: String(productId2) }),
+          ],
+        ]),
+      );
+      reservationsService.getAvailabilityForVariants.mockResolvedValue(
+        new Map([
+          [String(variantId1), 5],
+          [String(variantId2), 5],
+          [String(variantId3), 5],
+        ]),
+      );
+
+      const tooManyFromOne = await service.resolveForCart(String(storeId), [
+        {
+          bundleId: String(doc._id),
+          quantity: 1,
+          selections: [
+            { variantId: String(variantId1), quantity: 1 },
+            { variantId: String(variantId2), quantity: 1 },
+          ],
+        },
+      ]);
+      expect(tooManyFromOne.bundleLines[0].issues).toContain('BOX_SELECTION_INVALID');
+      expect(tooManyFromOne.bundleLines[0].isAvailable).toBe(false);
+
+      const split = await service.resolveForCart(String(storeId), [
+        {
+          bundleId: String(doc._id),
+          quantity: 1,
+          selections: [
+            { variantId: String(variantId1), quantity: 1 },
+            { variantId: String(variantId3), quantity: 1 },
+          ],
+        },
+      ]);
+      expect(split.bundleLines[0].issues).toEqual([]);
+      expect(split.bundleLines[0].isAvailable).toBe(true);
     });
   });
 

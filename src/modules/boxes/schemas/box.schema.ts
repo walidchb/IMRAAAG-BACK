@@ -60,6 +60,14 @@ export class Box {
   @Prop({ type: Boolean, default: true })
   allowDuplicates: boolean;
 
+  /** When false a single product may fill at most one unit of a Box. */
+  @Prop({ type: Boolean, default: true })
+  allowSameProduct: boolean;
+
+  /** Optional per-product cap (1–50); null inherits the default rule. */
+  @Prop({ type: Number, default: null, min: 1, max: 50 })
+  maxPerProduct: number | null;
+
   /**
    * Explicit variant-level eligibility: one entry per product, each naming the exact
    * variants the customer may pick. "All variants" is a UI action that expands to every
