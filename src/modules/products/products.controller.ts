@@ -76,6 +76,11 @@ export class ProductsController {
   @ApiQuery({ name: 'minPrice', required: false })
   @ApiQuery({ name: 'maxPrice', required: false })
   @ApiQuery({ name: 'sortBy', required: false, enum: ['price_asc', 'price_desc', 'newest', 'name'] })
+  @ApiQuery({
+    name: 'ids',
+    required: false,
+    description: 'Comma-separated product ObjectIds (max 24); returns the matching public subset in requested order',
+  })
   @ApiResponse({ status: 200, description: 'Products with cursor pagination' })
   findAll(@Query() query: ProductQueryDto) {
     return this.productsService.findAll(query);

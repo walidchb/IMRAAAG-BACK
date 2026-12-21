@@ -45,6 +45,7 @@ const PUBLIC_STORE_FIELDS = [
   'contactEmail',
   'contactPhone',
   'contactPhones',
+  'phoneContacts',
   'wilaya',
   'commune',
   'streetAddress',

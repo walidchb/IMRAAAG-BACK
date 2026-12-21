@@ -9,6 +9,7 @@ import {
   MaxLength,
   MinLength,
   IsUrl,
+  IsBoolean,
 } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -23,6 +24,25 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
  */
 const EmptyToUndefined = () =>
   Transform(({ value }) => (typeof value === 'string' && value.trim() === '' ? undefined : value));
+
+export class StorePhoneContactDto {
+  @ApiProperty({ description: 'Phone number' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(20)
+  phone: string;
+
+  @ApiPropertyOptional({ description: 'Free-text service label (e.g. Customer service)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  label?: string;
+
+  @ApiPropertyOptional({ description: 'Show a WhatsApp contact button for this number' })
+  @IsOptional()
+  @IsBoolean()
+  whatsapp?: boolean;
+}
 
 export class SocialMediaDto {
   @ApiPropertyOptional()
@@ -131,6 +151,14 @@ export class CreateStoreDto {
   @IsArray()
   @IsString({ each: true })
   contactPhones?: string[];
+
+  @ApiPropertyOptional({ description: 'Structured phone entries with service label and WhatsApp flag' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @ValidateNested({ each: true })
+  @Type(() => StorePhoneContactDto)
+  phoneContacts?: StorePhoneContactDto[];
 
   @ApiPropertyOptional({ description: 'Commune' })
   @IsOptional()

@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
-import { ProductSuggestionQueryDto } from './product-query.dto';
+import { ProductQueryDto, ProductSuggestionQueryDto } from './product-query.dto';
 
 /**
  * Query validation for `GET /products/search` (inventory autocomplete).
@@ -51,5 +51,22 @@ describe('ProductSuggestionQueryDto', () => {
     expect(build({ q: 'VB', storeId: 'anything' }).length).toBeGreaterThan(0);
     expect(build({ q: 'VB', vendorEmail: 'a@b.c' }).length).toBeGreaterThan(0);
     expect(build({ q: 'VB', search: 'dress' }).length).toBeGreaterThan(0);
+  });
+});
+
+describe('ProductQueryDto ids extension', () => {
+  const validateQuery = (raw: Record<string, unknown>) =>
+    validateSync(plainToInstance(ProductQueryDto, raw), {
+      whitelist: true,
+      forbidNonWhitelisted: true,
+    });
+
+  it('accepts a comma-separated ids string', () => {
+    expect(validateQuery({ ids: 'aaaaaaaaaaaaaaaaaaaaaaaa,bbbbbbbbbbbbbbbbbbbbbbbb' })).toHaveLength(0);
+  });
+
+  it('rejects a non-string or over-long ids value', () => {
+    expect(validateQuery({ ids: ['aaaaaaaaaaaaaaaaaaaaaaaa'] }).length).toBeGreaterThan(0);
+    expect(validateQuery({ ids: 'a'.repeat(1001) }).length).toBeGreaterThan(0);
   });
 });

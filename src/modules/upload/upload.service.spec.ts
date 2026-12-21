@@ -105,6 +105,39 @@ describe('UploadService image pipeline', () => {
     expect((service as any).uploadToR2).not.toHaveBeenCalled();
   });
 
+  it('writes a storefront designer image under stores/storefront at max width 1920', async () => {
+    const source = await sharp({
+      create: { width: 2600, height: 1200, channels: 3, background: '#724444' },
+    })
+      .jpeg()
+      .toBuffer();
+
+    const service = makeService();
+    const result = await service.uploadStorefrontImage(file(source), storeId);
+
+    expect(result.key).toMatch(
+      new RegExp(`^store/${storeId}/stores/storefront/[0-9a-f-]+\\.webp$`),
+    );
+    expect(result.url).toMatch(/^https:\/\/cdn\.test\/store\/.+\/stores\/storefront\/.+\.webp$/);
+
+    const upload = (service as any).uploadToR2 as jest.Mock;
+    expect(upload).toHaveBeenCalledTimes(1);
+    const [key, buffer, contentType] = upload.mock.calls[0];
+    expect(key).toBe(result.key);
+    expect(contentType).toBe('image/webp');
+    expect(buffer.subarray(0, 4).toString('ascii')).toBe('RIFF');
+
+    const metadata = await sharp(buffer).metadata();
+    expect(metadata.format).toBe('webp');
+    expect(metadata.width).toBe(IMAGE_CONFIG.maxWidths.storefront);
+    expect(IMAGE_CONFIG.maxWidths.storefront).toBe(1920);
+    expect(IMAGE_CONFIG.folders.storefront).toBe('stores/storefront');
+    // No derivatives are generated for storefront assets.
+    expect(result.thumbnail).toBe(result.url);
+    expect(result.medium).toBe(result.url);
+    expect(result.large).toBe(result.url);
+  });
+
   it('rejects a file above the configured per-file ceiling', async () => {
     const source = Buffer.alloc(IMAGE_CONFIG.maxFileSize + 1, 1);
     const service = makeService();
