@@ -115,8 +115,11 @@ export class SubscriptionPlan {
   limits: SubscriptionLimits;
 
   @Prop({
-    type: { pos: { type: Boolean, default: false } },
-    default: { pos: false },
+    type: {
+      pos: { type: Boolean, default: false },
+      designer: { type: Boolean, default: false },
+    },
+    default: { pos: false, designer: false },
   })
   features: SubscriptionFeatures;
 

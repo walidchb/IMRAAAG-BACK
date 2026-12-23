@@ -26,7 +26,11 @@ const COLLECTION = 'subscriptions';
 
 function legacySnapshot(snapshot) {
   const limits = snapshot.limits || { maxOrders: null, maxProducts: null, maxTeamMembers: null };
-  const features = snapshot.features || { pos: false };
+  const rawFeatures = snapshot.features || {};
+  const features = {
+    pos: Boolean(rawFeatures.pos),
+    designer: Boolean(rawFeatures.designer),
+  };
   const durationDays = Number.isInteger(snapshot.durationDays) ? snapshot.durationDays : null;
   const durationMonths =
     durationDays !== null && durationDays % 30 === 0 ? durationDays / 30 : null;

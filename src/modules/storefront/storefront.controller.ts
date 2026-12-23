@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Patch, Post, Put, Req } from '@nestjs/common';
+import { Body, Controller, Get, Patch, Post, Put, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { Role } from '../../common/constants/roles.enum';
@@ -6,6 +6,7 @@ import { StorePermission } from '../../common/constants/store-permissions.const'
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RequirePermissions } from '../team/decorators/require-permissions.decorator';
 import { StoresService } from '../stores/stores.service';
+import { DesignerSubscriptionGuard } from '../subscriptions/guards/designer-subscription.guard';
 import { UpdateStorefrontDraftDto } from './dto/update-storefront-draft.dto';
 import { SetStorefrontModeDto } from './dto/set-storefront-mode.dto';
 import { PublishStorefrontDto } from './dto/publish-storefront.dto';
@@ -15,6 +16,7 @@ import { StorefrontService } from './storefront.service';
 @ApiTags('Storefront')
 @ApiBearerAuth()
 @Controller('storefront')
+@UseGuards(DesignerSubscriptionGuard)
 export class StorefrontController {
   constructor(
     private readonly storefrontService: StorefrontService,

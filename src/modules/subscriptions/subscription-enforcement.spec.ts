@@ -18,6 +18,7 @@ function accessMock(options: {
   teamSeats?: number;
   pending?: number;
   pos?: boolean;
+  designer?: boolean;
 }) {
   return {
     isEnforcementEnabled: jest.fn(() => options.enforcement ?? true),
@@ -26,7 +27,10 @@ function accessMock(options: {
     ),
     getEntitlement: jest.fn(async () => ({
       entitled: options.entitled ?? true,
-      features: { pos: options.pos ?? true },
+      features: {
+        pos: options.pos ?? true,
+        designer: options.designer ?? true,
+      },
       limits: { maxOrders: null, maxProducts: options.maxProducts ?? null, maxTeamMembers: options.maxTeam ?? null },
       subscription: {},
     })),
@@ -42,6 +46,7 @@ function accessMock(options: {
     getCapabilities: jest.fn(async () => ({
       acceptingOrders: true,
       canUsePos: options.pos ?? true,
+      canUseDesigner: options.designer ?? true,
       canCreateProduct: true,
       canActivateProduct: true,
       canInviteTeam: true,

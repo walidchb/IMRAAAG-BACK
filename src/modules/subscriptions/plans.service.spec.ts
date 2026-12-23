@@ -161,7 +161,7 @@ describe('PlansService', () => {
       isDefaultForSignup: false,
       version: 1,
       limits: { maxOrders: null, maxProducts: null, maxTeamMembers: null },
-      features: { pos: true },
+      features: { pos: true, designer: true },
       trial: { enabled: false, days: null },
     });
     const planModel = {
@@ -183,7 +183,7 @@ describe('PlansService', () => {
         currency: 'DZD',
         durationDays: 30,
         billingMode: 'legacy',
-        features: { pos: true },
+        features: { pos: true, designer: true },
       },
       { id: 'admin1', email: 'admin@imraaah.com' },
     );
@@ -199,6 +199,7 @@ describe('PlansService', () => {
         descriptionFr: 'Français',
         descriptionAr: 'العربية',
         image: 'https://cdn.test/plan.webp',
+        features: { pos: true, designer: true },
       }),
     );
     expect(result.version).toBe(1);
@@ -248,7 +249,7 @@ describe('PlansService', () => {
       isDefaultForSignup: true,
       version: 1,
       limits: { maxOrders: null, maxProducts: null, maxTeamMembers: null },
-      features: { pos: false },
+      features: { pos: false, designer: false },
       trial: { enabled: false, days: null },
     });
     const session = sessionMock();
@@ -358,7 +359,7 @@ describe('PlansService', () => {
       isDefaultForSignup: false,
       version: 1,
       limits: { maxOrders: null, maxProducts: null, maxTeamMembers: null },
-      features: { pos: false },
+      features: { pos: false, designer: false },
       trial: { enabled: false, days: null },
     });
     const planModel = {
@@ -387,7 +388,7 @@ describe('PlansService', () => {
       isDefaultForSignup: false,
       version: 1,
       limits: { maxOrders: null, maxProducts: null, maxTeamMembers: null },
-      features: { pos: false },
+      features: { pos: false, designer: false },
       trial: { enabled: false, days: null },
     });
     const session = sessionMock();
@@ -433,7 +434,7 @@ describe('PlansService', () => {
       isDefaultForSignup: false,
       version: 3,
       limits: { maxOrders: 10, maxProducts: null, maxTeamMembers: null },
-      features: { pos: true },
+      features: { pos: true, designer: false },
       trial: { enabled: false, days: null },
     });
     plan.save = jest.fn(async () => undefined);
@@ -483,7 +484,7 @@ describe('PlansService', () => {
       isDefaultForSignup: false,
       version: 1,
       limits: { maxOrders: null, maxProducts: null, maxTeamMembers: null },
-      features: { pos: false },
+      features: { pos: false, designer: false },
       trial: { enabled: false, days: null },
     });
     plan.save = jest.fn(async () => undefined);
@@ -516,6 +517,49 @@ describe('PlansService', () => {
     );
   });
 
+  it('can enable and disable the Designer feature on an existing plan', async () => {
+    const plan: any = docFrom({
+      _id: new Types.ObjectId(PLAN_ID),
+      name: 'Pro',
+      nameKey: 'pro',
+      price: 5000,
+      durationDays: 30,
+      billingMode: 'legacy',
+      isActive: true,
+      isDefaultForSignup: false,
+      version: 1,
+      limits: { maxOrders: null, maxProducts: null, maxTeamMembers: null },
+      features: { pos: true, designer: false },
+      trial: { enabled: false, days: null },
+    });
+    plan.save = jest.fn(async () => undefined);
+
+    const planModel = {
+      findById: jest.fn(() => ({ exec: jest.fn(async () => plan) })),
+      updateMany: jest.fn(() => ({ exec: jest.fn(async () => undefined) })),
+    };
+    const eventModel = { create: jest.fn(async () => ({})) };
+    const service = buildService({
+      planModel,
+      subscriptionModel: { aggregate: jest.fn(() => ({ exec: jest.fn(async () => []) })) },
+      eventModel,
+    });
+    const actor = { id: 'admin1', email: 'admin@imraaah.com' };
+
+    const enabled = await service.update(PLAN_ID, { features: { designer: true } }, actor);
+    expect(plan.features).toEqual({ pos: true, designer: true });
+    expect(enabled.features).toEqual({ pos: true, designer: true });
+    expect(eventModel.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        details: expect.objectContaining({ changedFields: ['features'] }),
+      }),
+    );
+
+    const disabled = await service.update(PLAN_ID, { features: { designer: false } }, actor);
+    expect(plan.features).toEqual({ pos: true, designer: false });
+    expect(disabled.features).toEqual({ pos: true, designer: false });
+  });
+
   it('refuses to assign an inactive plan', async () => {
     const plan: any = docFrom({ _id: new Types.ObjectId(PLAN_ID), isActive: false });
     const planModel = { findById: jest.fn(() => ({ exec: jest.fn(async () => plan) })) };
@@ -540,7 +584,7 @@ describe('PlansService', () => {
         isActive: true,
         isDefaultForSignup: true,
         limits: { maxOrders: 100, maxProducts: 50, maxTeamMembers: 3 },
-        features: { pos: true },
+        features: { pos: true, designer: false },
         trial: { enabled: true, days: 7 },
         createdByAdminEmail: 'admin@imraaah.com',
       },
@@ -571,7 +615,7 @@ describe('PlansService', () => {
       isActive: true,
       isDefaultForSignup: true,
       limits: { maxOrders: 100, maxProducts: 50, maxTeamMembers: 3 },
-      features: { pos: true },
+      features: { pos: true, designer: false },
       trial: { enabled: true, days: 7 },
     });
     expect(items[0]).not.toHaveProperty('createdByAdminEmail');
@@ -590,7 +634,7 @@ describe('PlansService', () => {
       durationDays: 30,
       version: 7,
       limits: { maxOrders: 10, maxProducts: 20, maxTeamMembers: 1 },
-      features: { pos: true },
+      features: { pos: true, designer: false },
       trial: { enabled: true, days: 14 },
     });
     const service = buildService({});
@@ -608,7 +652,7 @@ describe('PlansService', () => {
       currency: 'DZD',
       durationDays: 30,
       limits: { maxOrders: 10, maxProducts: 20, maxTeamMembers: 1 },
-      features: { pos: true },
+      features: { pos: true, designer: false },
       trial: { enabled: true, days: 14 },
     });
   });
@@ -644,7 +688,7 @@ describe('PlansService', () => {
     });
 
     expect(snapshot.limits).toEqual({ maxOrders: 1, maxProducts: 100, maxTeamMembers: 3 });
-    expect(snapshot.features).toEqual({ pos: true });
+    expect(snapshot.features).toEqual({ pos: true, designer: false });
     expect(snapshot.trial).toEqual({ enabled: false, days: null });
     expect(snapshot.entitlements).toMatchObject({
       monthlyOrders: 1,
@@ -652,7 +696,7 @@ describe('PlansService', () => {
       maxProducts: 100,
       maxTeamMembers: 3,
       durationMonths: 3,
-      features: { pos: true },
+      features: { pos: true, designer: false },
     });
   });
 });

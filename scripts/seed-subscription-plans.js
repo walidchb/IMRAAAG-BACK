@@ -40,7 +40,7 @@ const PLANS = [
     isDefaultForSignup: false,
     version: 1,
     limits: { maxOrders: null, maxProducts: null, maxTeamMembers: null },
-    features: { pos: true },
+    features: { pos: true, designer: true },
     trial: { enabled: false, days: null },
   },
   {
@@ -66,7 +66,7 @@ const PLANS = [
     isDefaultForSignup: true,
     version: 1,
     limits: { maxOrders: 100, maxProducts: 50, maxTeamMembers: 2 },
-    features: { pos: false },
+    features: { pos: false, designer: false },
     trial: { enabled: true, days: 14 },
   },
 ];

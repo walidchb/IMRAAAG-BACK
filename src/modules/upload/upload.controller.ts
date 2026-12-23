@@ -24,6 +24,7 @@ import { StorePermission, hasStorePermission } from '../../common/constants/stor
 import { RequirePermissions } from '../team/decorators/require-permissions.decorator';
 import { IMAGE_CONFIG } from './image.config';
 import { UploadSizeGuard } from './upload-size.guard';
+import { DesignerSubscriptionGuard } from '../subscriptions/guards/designer-subscription.guard';
 
 @ApiTags('Upload')
 @Controller('upload')
@@ -132,6 +133,7 @@ export class UploadController {
   }
 
   @Post('storefront-image')
+  @UseGuards(DesignerSubscriptionGuard)
   @RequirePermissions(StorePermission.STORE_UPDATE)
   @HttpCode(HttpStatus.OK)
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: IMAGE_CONFIG.maxFileSize } }))

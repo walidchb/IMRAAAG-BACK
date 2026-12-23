@@ -80,7 +80,7 @@ async function main() {
     isDefaultForSignup: true,
     version: 1,
     limits: { maxOrders: null, maxProducts: null, maxTeamMembers: null },
-    features: { pos: true },
+    features: { pos: true, designer: true },
     trial: { enabled: false, days: null },
     createdByAdminId: null,
     createdByAdminEmail: null,

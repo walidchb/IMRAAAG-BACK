@@ -15,7 +15,7 @@ const mongoose = require('mongoose');
  *   ordersAllowance = limits.maxOrders x billing.durationMonths
  *   maxProducts     = limits.maxProducts
  *   maxTeamMembers  = limits.maxTeamMembers
- *   features        = { pos: planSnapshot.features.pos }
+ *   features        = { pos: planSnapshot.features.pos, designer: planSnapshot.features.designer }
  *
  * Only the exact buggy signature is touched:
  *   - billing exists and `priceSource !== 'legacy'`
@@ -63,7 +63,10 @@ function expectedEntitlements(sub) {
     ordersAllowance: monthly * months,
     maxProducts: limits.maxProducts ?? null,
     maxTeamMembers: limits.maxTeamMembers ?? null,
-    features: { pos: Boolean(snap.features && snap.features.pos) },
+    features: {
+      pos: Boolean(snap.features && snap.features.pos),
+      designer: Boolean(snap.features && snap.features.designer),
+    },
     durationMonths: months,
   };
 }

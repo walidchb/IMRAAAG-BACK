@@ -30,7 +30,7 @@ const SNAPSHOT = {
   currency: 'DZD' as const,
   durationDays: 30,
   limits: { maxOrders: 100, maxProducts: 50, maxTeamMembers: 2 },
-  features: { pos: false },
+  features: { pos: false, designer: false },
   trial: { enabled: true, days: 14 },
 };
 
@@ -423,7 +423,7 @@ describe('SubscriptionsService lifecycle', () => {
       ordersAllowance: 100,
       maxProducts: 50,
       maxTeamMembers: 2,
-      features: { pos: false },
+      features: { pos: false, designer: false },
       durationMonths: 1,
     },
   };
@@ -435,7 +435,7 @@ describe('SubscriptionsService lifecycle', () => {
       ordersAllowance: 100,
       maxProducts: 50,
       maxTeamMembers: 2,
-      features: { pos: false },
+      features: { pos: false, designer: false },
       durationMonths: null,
     },
   };

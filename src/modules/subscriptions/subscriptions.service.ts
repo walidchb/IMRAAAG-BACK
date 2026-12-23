@@ -11,6 +11,7 @@ import {
   addDays,
   addMonthsUtc,
   daysRemainingUntil,
+  effectiveEntitlements,
   effectiveOrderAllowance,
   isSubscriptionEntitled,
   resolveEffectiveSubscriptionStatus,
@@ -162,7 +163,10 @@ export class SubscriptionsService implements OnModuleInit {
           effectiveStatus === SubscriptionStatus.TRIALING
             ? daysRemainingUntil(subscription.trialEndsAt ?? null, now)
             : null,
-        plan: subscription.planSnapshot,
+        plan: {
+          ...subscription.planSnapshot,
+          features: effectiveEntitlements(subscription.planSnapshot).features,
+        },
       },
     };
   }
@@ -876,7 +880,7 @@ export class SubscriptionsService implements OnModuleInit {
           maxProducts: snapshot.entitlements?.maxProducts ?? snapshot.limits?.maxProducts ?? null,
           maxTeamMembers:
             snapshot.entitlements?.maxTeamMembers ?? snapshot.limits?.maxTeamMembers ?? null,
-          features: snapshot.entitlements?.features ?? snapshot.features ?? { pos: false },
+          features: effectiveEntitlements(snapshot).features,
           durationMonths: snapshot.entitlements?.durationMonths ?? null,
         },
       },

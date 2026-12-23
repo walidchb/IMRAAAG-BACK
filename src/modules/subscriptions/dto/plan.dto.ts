@@ -38,10 +38,15 @@ export class PlanLimitsDto {
 }
 
 export class PlanFeaturesDto {
-  @ApiPropertyOptional({ default: false })
+  @ApiPropertyOptional({ default: false, description: 'Point of Sale access' })
   @IsOptional()
   @IsBoolean()
   pos?: boolean;
+
+  @ApiPropertyOptional({ default: false, description: 'IMRAAAH Designer access' })
+  @IsOptional()
+  @IsBoolean()
+  designer?: boolean;
 }
 
 export class PlanTrialDto {

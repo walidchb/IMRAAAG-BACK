@@ -45,7 +45,10 @@ async function main() {
     currency: plan.currency,
     durationDays: plan.durationDays,
     limits: plan.limits,
-    features: plan.features,
+    features: {
+      pos: Boolean(plan.features?.pos),
+      designer: Boolean(plan.features?.designer),
+    },
     trial: plan.trial,
   };
 

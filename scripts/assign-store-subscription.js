@@ -101,7 +101,11 @@ function computeOrdersAllowance(monthlyOrders, durationMonths) {
 
 function buildSnapshot(plan, option) {
   const limits = plan.limits || { maxOrders: null, maxProducts: null, maxTeamMembers: null };
-  const features = plan.features || { pos: false };
+  const rawFeatures = plan.features || {};
+  const features = {
+    pos: Boolean(rawFeatures.pos),
+    designer: Boolean(rawFeatures.designer),
+  };
   const trial = plan.trial || { enabled: false, days: null };
   const snapshot = {
     planVersion: plan.version,
@@ -118,7 +122,7 @@ function buildSnapshot(plan, option) {
       maxProducts: limits.maxProducts ?? null,
       maxTeamMembers: limits.maxTeamMembers ?? null,
     },
-    features: { pos: Boolean(features.pos) },
+    features: { pos: features.pos, designer: features.designer },
     trial: { enabled: Boolean(trial.enabled), days: trial.days ?? null },
   };
 
@@ -144,7 +148,7 @@ function buildSnapshot(plan, option) {
       ordersAllowance: computeOrdersAllowance(limits.maxOrders ?? null, computation.durationMonths),
       maxProducts: limits.maxProducts ?? null,
       maxTeamMembers: limits.maxTeamMembers ?? null,
-      features: { pos: Boolean(features.pos) },
+      features: { pos: features.pos, designer: features.designer },
       durationMonths: computation.durationMonths,
     };
   }

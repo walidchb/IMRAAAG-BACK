@@ -44,6 +44,7 @@ export interface SubscriptionUsage {
 export interface SubscriptionCapabilities {
   acceptingOrders: boolean;
   canUsePos: boolean;
+  canUseDesigner: boolean;
   canCreateProduct: boolean;
   canActivateProduct: boolean;
   canInviteTeam: boolean;
@@ -164,7 +165,9 @@ export class SubscriptionAccessService {
         effectiveStatus: 'none',
         entitled: !enforcement,
         limits: UNLIMITED,
-        features: enforcement ? { pos: false } : { pos: true },
+        features: enforcement
+          ? { pos: false, designer: false }
+          : { pos: true, designer: true },
       };
     }
     const effectiveStatus = resolveEffectiveSubscriptionStatus(subscription);
@@ -376,6 +379,12 @@ export class SubscriptionAccessService {
       acceptingOrders,
       canUsePos:
         !featureEnforcement || (entitled && ent.features.pos === true),
+      // Designer is a plan-scoped feature: whenever subscription surfaces or feature
+      // enforcement are active, access follows the assigned plan snapshot even while the
+      // broader feature-enforcement rollout is dark.
+      canUseDesigner:
+        (!this.isEnabled() && !featureEnforcement) ||
+        (Boolean(ent.subscription) && entitled && ent.features.designer === true),
       // Both product capabilities consult the same active-product cap. `canCreateProduct`
       // mirrors `canInviteTeam`: it is the seller-facing gate for the Add Product action, so a
       // store at its cap cannot start another product from the dashboard. ProductsService
@@ -419,6 +428,7 @@ export class SubscriptionAccessService {
     }
 
     const now = new Date();
+    const effective = effectiveEntitlements(sub.planSnapshot);
     const daysRemaining = daysRemainingUntil(sub.endDate, now);
     const trialDaysRemaining =
       entitlement.effectiveStatus === SubscriptionStatus.TRIALING
@@ -438,9 +448,9 @@ export class SubscriptionAccessService {
         trialEndsAt: sub.trialEndsAt ?? null,
         daysRemaining,
         trialDaysRemaining,
-        plan: sub.planSnapshot,
+        plan: { ...sub.planSnapshot, features: effective.features },
         billing: sub.planSnapshot?.billing ?? null,
-        entitlements: effectiveEntitlements(sub.planSnapshot),
+        entitlements: effective,
       },
       usage,
       capabilities,

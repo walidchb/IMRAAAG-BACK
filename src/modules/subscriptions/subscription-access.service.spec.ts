@@ -40,7 +40,7 @@ function subDoc(overrides: Record<string, any> = {}) {
       currency: 'DZD',
       durationDays: 30,
       limits: { maxOrders: 100, maxProducts: 50, maxTeamMembers: 2 },
-      features: { pos: false },
+      features: { pos: false, designer: false },
       trial: { enabled: false, days: null },
     },
     usage: { ordersUsed: 0 },
@@ -122,11 +122,13 @@ describe('SubscriptionAccessService', () => {
     const offEnt = await off.service.getEntitlement(STORE_ID);
     expect(offEnt.entitled).toBe(true);
     expect(offEnt.features.pos).toBe(true);
+    expect(offEnt.features.designer).toBe(true);
 
     const on = build({ subscription: null, enforcement: true });
     const onEnt = await on.service.getEntitlement(STORE_ID);
     expect(onEnt.entitled).toBe(false);
     expect(onEnt.features.pos).toBe(false);
+    expect(onEnt.features.designer).toBe(false);
   });
 
   it('fails closed for a corrupt snapshot when enforcement is on', async () => {
@@ -146,6 +148,7 @@ describe('SubscriptionAccessService', () => {
     });
     const caps = await service.getCapabilities(STORE_ID);
     expect(caps.canUsePos).toBe(false);
+    expect(caps.canUseDesigner).toBe(false);
     expect(caps.canInviteTeam).toBe(false);
     // Product limits follow the feature gate; the order quota is still dark.
     expect(caps.canCreateProduct).toBe(true);
@@ -171,6 +174,7 @@ describe('SubscriptionAccessService', () => {
     const { service } = build({ subscription: null, enforcement: false, featureEnforcement: true });
     const caps = await service.getCapabilities(STORE_ID);
     expect(caps.canUsePos).toBe(false);
+    expect(caps.canUseDesigner).toBe(false);
     expect(caps.canInviteTeam).toBe(false);
     // A missing subscription has no plan shape to gate on; the page stays viewable.
     expect(caps.canManageTeam).toBe(true);
@@ -262,6 +266,101 @@ describe('SubscriptionAccessService', () => {
     expect(caps.canUsePos).toBe(false);
   });
 
+  it('blocks Designer when the plan does not include it and allows it when included', async () => {
+    const excluded = build({ subscription: subDoc(), enforcement: true });
+    expect((await excluded.service.getCapabilities(STORE_ID)).canUseDesigner).toBe(false);
+
+    const included = build({
+      subscription: subDoc({
+        planSnapshot: {
+          ...subDoc().planSnapshot,
+          features: { pos: false, designer: true },
+        },
+      }),
+      enforcement: true,
+    });
+    expect((await included.service.getCapabilities(STORE_ID)).canUseDesigner).toBe(true);
+  });
+
+  it('treats a legacy plan without a designer flag as not included', async () => {
+    const legacy = build({
+      subscription: subDoc({
+        planSnapshot: {
+          ...subDoc().planSnapshot,
+          features: { pos: true },
+        },
+      }),
+      featureEnforcement: true,
+    });
+    const caps = await legacy.service.getCapabilities(STORE_ID);
+    expect(caps.canUsePos).toBe(true);
+    expect(caps.canUseDesigner).toBe(false);
+  });
+
+  it('still follows the plan for Designer while feature enforcement is off', async () => {
+    const excluded = build({
+      subscription: subDoc({
+        planSnapshot: {
+          ...subDoc().planSnapshot,
+          features: { pos: false, designer: false },
+        },
+      }),
+      enforcement: false,
+    });
+    expect((await excluded.service.getCapabilities(STORE_ID)).canUseDesigner).toBe(false);
+
+    const included = build({
+      subscription: subDoc({
+        planSnapshot: {
+          ...subDoc().planSnapshot,
+          features: { pos: false, designer: true },
+        },
+      }),
+      enforcement: false,
+    });
+    expect((await included.service.getCapabilities(STORE_ID)).canUseDesigner).toBe(true);
+  });
+
+  it('blocks Designer without a subscription while subscriptions are enabled', async () => {
+    const missing = build({
+      subscription: null,
+      enforcement: false,
+      featureEnforcement: false,
+      enabled: true,
+    });
+    expect((await missing.service.getCapabilities(STORE_ID)).canUseDesigner).toBe(false);
+  });
+
+  it('allows Designer when subscriptions and feature enforcement are disabled', async () => {
+    const off = build({
+      subscription: subDoc({
+        planSnapshot: {
+          ...subDoc().planSnapshot,
+          features: { pos: false, designer: false },
+        },
+      }),
+      enforcement: false,
+      featureEnforcement: false,
+      enabled: false,
+    });
+    expect((await off.service.getCapabilities(STORE_ID)).canUseDesigner).toBe(true);
+  });
+
+  it('enforces Designer when feature enforcement is on even if subscriptions display is off', async () => {
+    const off = build({
+      subscription: subDoc({
+        planSnapshot: {
+          ...subDoc().planSnapshot,
+          features: { pos: false, designer: false },
+        },
+      }),
+      enforcement: false,
+      featureEnforcement: true,
+      enabled: false,
+    });
+    expect((await off.service.getCapabilities(STORE_ID)).canUseDesigner).toBe(false);
+  });
+
   it('withdraws POS and team-invite capabilities from an expired subscription', async () => {
     const now = Date.now();
     const expiredButPosPlan = subDoc({
@@ -269,7 +368,7 @@ describe('SubscriptionAccessService', () => {
       planSnapshot: {
         ...subDoc().planSnapshot,
         limits: { maxOrders: 100, maxProducts: 50, maxTeamMembers: 5 },
-        features: { pos: true },
+        features: { pos: true, designer: true },
       },
     });
     const { service } = build({
@@ -281,6 +380,7 @@ describe('SubscriptionAccessService', () => {
     });
     const caps = await service.getCapabilities(STORE_ID);
     expect(caps.canUsePos).toBe(false);
+    expect(caps.canUseDesigner).toBe(false);
     expect(caps.canInviteTeam).toBe(false);
     // The team page stays viewable when the subscription lapses; only invites are paused.
     expect(caps.canManageTeam).toBe(true);
@@ -441,7 +541,7 @@ describe('SubscriptionAccessService acceptance truth', () => {
             ordersAllowance: null,
             maxProducts: null,
             maxTeamMembers: null,
-            features: { pos: false },
+            features: { pos: false, designer: false },
             durationMonths: 1,
           },
         },
@@ -560,7 +660,7 @@ describe('SubscriptionAccessService order quota', () => {
         currency: 'DZD',
         durationDays: 30,
         limits: { maxOrders: options.limit, maxProducts: null, maxTeamMembers: null },
-        features: { pos: true },
+        features: { pos: true, designer: false },
         trial: { enabled: false, days: null },
       },
     });

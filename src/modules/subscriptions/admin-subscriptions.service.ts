@@ -431,7 +431,7 @@ export class AdminSubscriptionsService {
       id: String(doc._id),
       storeId: String(doc.storeId),
       planId: doc.planId ? String(doc.planId) : null,
-      plan: doc.planSnapshot,
+      plan: { ...doc.planSnapshot, features: entitlements.features },
       billing: doc.planSnapshot?.billing ?? null,
       entitlements,
       status: doc.status,

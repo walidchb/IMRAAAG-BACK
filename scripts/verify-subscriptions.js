@@ -124,7 +124,18 @@ async function main() {
       fail(`subscription ${id} has an incomplete planSnapshot`);
     } else {
       if (!snap.limits || typeof snap.limits !== 'object') fail(`subscription ${id} snapshot has no limits`);
-      if (!snap.features || typeof snap.features !== 'object') fail(`subscription ${id} snapshot has no features`);
+      if (!snap.features || typeof snap.features !== 'object') {
+        fail(`subscription ${id} snapshot has no features`);
+      } else {
+        for (const feature of ['pos', 'designer']) {
+          if (
+            Object.prototype.hasOwnProperty.call(snap.features, feature) &&
+            typeof snap.features[feature] !== 'boolean'
+          ) {
+            fail(`subscription ${id} snapshot feature ${feature} is not a boolean`);
+          }
+        }
+      }
 
       const ent = snap.entitlements;
       const nullableInt = (v) => v === null || (Number.isInteger(v) && v >= 0);
@@ -138,6 +149,15 @@ async function main() {
           typeof ent.features !== 'object'
         ) {
           fail(`subscription ${id} has a malformed entitlements block`);
+        } else {
+          for (const feature of ['pos', 'designer']) {
+            if (
+              Object.prototype.hasOwnProperty.call(ent.features, feature) &&
+              typeof ent.features[feature] !== 'boolean'
+            ) {
+              fail(`subscription ${id} entitlement feature ${feature} is not a boolean`);
+            }
+          }
         }
         const billing = snap.billing;
         if (billing && billing.priceSource !== 'legacy') {
@@ -203,6 +223,17 @@ async function main() {
   for (const plan of plans) {
     for (const key of Object.keys(plan)) {
       if (SECRET_PATTERN.test(key)) fail(`plan ${plan._id} contains a credential-like field "${key}"`);
+    }
+
+    if (plan.features && typeof plan.features === 'object') {
+      for (const feature of ['pos', 'designer']) {
+        if (
+          Object.prototype.hasOwnProperty.call(plan.features, feature) &&
+          typeof plan.features[feature] !== 'boolean'
+        ) {
+          fail(`plan ${plan._id} feature ${feature} is not a boolean`);
+        }
+      }
     }
 
     const mode = plan.billingMode || 'legacy';

@@ -6,6 +6,7 @@ import { AppErrorCode } from '../../common/errors/error-codes.enum';
 import { StoresService } from '../stores/stores.service';
 import { Product, ProductDocument } from '../products/schemas/product.schema';
 import { Category, CategoryDocument } from '../categories/schemas/category.schema';
+import { Box, BoxDocument } from '../boxes/schemas/box.schema';
 import {
   StorefrontConfig,
   StorefrontConfigDocument,
@@ -70,6 +71,8 @@ export class StorefrontService {
     private readonly productModel: Model<ProductDocument>,
     @InjectModel(Category.name)
     private readonly categoryModel: Model<CategoryDocument>,
+    @InjectModel(Box.name)
+    private readonly boxModel: Model<BoxDocument>,
     private readonly storesService: StoresService,
   ) {}
 
@@ -144,9 +147,11 @@ export class StorefrontService {
   private collectReferences(payload: StorefrontConfigPayload): {
     products: Reference[];
     categories: Reference[];
+    boxes: Reference[];
   } {
     const products: Reference[] = [];
     const categories: Reference[] = [];
+    const boxes: Reference[] = [];
     payload.sections.forEach((section, index) => {
       const base = `sections[${index}]`;
       if (section.type === 'categories') {
@@ -165,10 +170,14 @@ export class StorefrontService {
           });
         }
       } else if (section.type === 'promoBanner') {
-        products.push({ id: section.productId, path: `${base}.productId` });
+        if (section.boxId) {
+          boxes.push({ id: section.boxId, path: `${base}.boxId` });
+        } else {
+          products.push({ id: section.productId, path: `${base}.productId` });
+        }
       }
     });
-    return { products, categories };
+    return { products, categories, boxes };
   }
 
   private uniqueObjectIds(refs: Reference[]): Types.ObjectId[] {
@@ -196,7 +205,7 @@ export class StorefrontService {
     storeId: Types.ObjectId,
     payload: StorefrontConfigPayload,
   ): Promise<void> {
-    const { products, categories } = this.collectReferences(payload);
+    const { products, categories, boxes } = this.collectReferences(payload);
 
     if (products.length > 0) {
       const productObjectIds = this.uniqueObjectIds(products);
@@ -224,6 +233,20 @@ export class StorefrontService {
       );
       const missing = this.firstMissingRef(categories, foundIds);
       if (missing) this.invalidConfig(missing.path, 'category_not_in_store');
+    }
+
+    if (boxes.length > 0) {
+      const boxObjectIds = this.uniqueObjectIds(boxes);
+      const found = await this.boxModel
+        .find({ _id: { $in: boxObjectIds }, storeId })
+        .select('_id')
+        .lean()
+        .exec();
+      const foundIds = new Set(
+        (found ?? []).map((doc: any) => String(doc?._id ?? '').toLowerCase()).filter(Boolean),
+      );
+      const missing = this.firstMissingRef(boxes, foundIds);
+      if (missing) this.invalidConfig(missing.path, 'box_not_in_store');
     }
   }
 

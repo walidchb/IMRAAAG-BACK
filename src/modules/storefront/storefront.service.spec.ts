@@ -13,6 +13,7 @@ const PRODUCT_3 = 'aaaaaaaaaaaaaaaaaaaaaaac';
 const CATEGORY_1 = 'bbbbbbbbbbbbbbbbbbbbbbbb';
 const CATEGORY_2 = 'bbbbbbbbbbbbbbbbbbbbbbbc';
 const CATEGORY_3 = 'bbbbbbbbbbbbbbbbbbbbbbbd';
+const BOX_1 = 'dddddddddddddddddddddddd';
 
 const SECTION_IDS = [
   '11111111-1111-4111-8111-111111111111',
@@ -70,6 +71,7 @@ const promoSection = (productId = PRODUCT_3) => ({
   type: 'promoBanner',
   enabled: true,
   productId,
+  boxId: null,
   image: null,
   heading: 'Promo',
   description: '',
@@ -77,6 +79,11 @@ const promoSection = (productId = PRODUCT_3) => ({
   textColor: '#333333',
   backgroundColor: '#FFFFFF',
   textAlign: 'start',
+});
+
+const promoBoxSection = (boxId = BOX_1) => ({
+  ...promoSection(''),
+  boxId,
 });
 
 const configWithAllRefs = () =>
@@ -111,6 +118,7 @@ function build() {
   };
   const productModel: any = { find: jest.fn(() => query([])) };
   const categoryModel: any = { find: jest.fn(() => query([])) };
+  const boxModel: any = { find: jest.fn(() => query([])) };
   const storesService: any = {
     findOne: jest.fn().mockResolvedValue({ _id: storeA }),
   };
@@ -118,18 +126,20 @@ function build() {
     configModel,
     productModel,
     categoryModel,
+    boxModel,
     storesService,
   );
-  return { service, configModel, productModel, categoryModel, storesService };
+  return { service, configModel, productModel, categoryModel, boxModel, storesService };
 }
 
-function mockAllReferencesFound(productModel: any, categoryModel: any) {
+function mockAllReferencesFound(productModel: any, categoryModel: any, boxModel?: any) {
   productModel.find.mockReturnValue(
     query([{ _id: PRODUCT_1 }, { _id: PRODUCT_2 }, { _id: PRODUCT_3 }]),
   );
   categoryModel.find.mockReturnValue(
     query([{ _id: CATEGORY_1 }, { _id: CATEGORY_2 }, { _id: CATEGORY_3 }]),
   );
+  if (boxModel) boxModel.find.mockReturnValue(query([{ _id: BOX_1 }]));
 }
 
 async function expectError(promise: Promise<unknown>, check: (err: AppException) => void) {
@@ -411,8 +421,47 @@ describe('StorefrontService', () => {
       });
     });
 
-    it('does not query products/categories when the config has no references', async () => {
-      const { service, configModel, productModel, categoryModel } = build();
+    it('accepts a promo banner referencing a box in the store', async () => {
+      const { service, configModel, productModel, categoryModel, boxModel } = build();
+      configModel.findOne.mockReturnValue(query(row({ draftRevision: 1 })));
+      configModel.findOneAndUpdate.mockReturnValue(query(row({ draftRevision: 2 })));
+      mockAllReferencesFound(productModel, categoryModel, boxModel);
+      const config = configWith([
+        categoriesSection(),
+        manualSection(),
+        promoBoxSection(),
+      ]);
+
+      await service.saveDraft(storeA, 'actor', config, 1);
+
+      expect(boxModel.find.mock.calls[0][0]).toEqual({
+        _id: { $in: [new Types.ObjectId(BOX_1)] },
+        storeId: storeA,
+      });
+      expect(configModel.findOneAndUpdate).toHaveBeenCalled();
+    });
+
+    it('rejects a promo banner referencing a foreign box', async () => {
+      const { service, configModel, productModel, categoryModel, boxModel } = build();
+      configModel.findOne.mockReturnValue(query(row({ draftRevision: 1 })));
+      mockAllReferencesFound(productModel, categoryModel, boxModel);
+      boxModel.find.mockReturnValue(query([]));
+      const config = configWith([
+        categoriesSection(),
+        manualSection(),
+        promoBoxSection(),
+      ]);
+
+      await expectError(service.saveDraft(storeA, 'actor', config, 1), (err) => {
+        expect(err.errorCode).toBe(AppErrorCode.STOREFRONT_CONFIG_INVALID);
+        expect(err.errorParams.path).toBe('sections[2].boxId');
+        expect(err.errorParams.reason).toBe('box_not_in_store');
+      });
+      expect(configModel.findOneAndUpdate).not.toHaveBeenCalled();
+    });
+
+    it('does not query products/categories/boxes when the config has no references', async () => {
+      const { service, configModel, productModel, categoryModel, boxModel } = build();
       configModel.findOne.mockReturnValue(query(row({ draftRevision: 1 })));
       configModel.findOneAndUpdate.mockReturnValue(query(row({ draftRevision: 2 })));
 
@@ -420,6 +469,7 @@ describe('StorefrontService', () => {
 
       expect(productModel.find).not.toHaveBeenCalled();
       expect(categoryModel.find).not.toHaveBeenCalled();
+      expect(boxModel.find).not.toHaveBeenCalled();
     });
   });
 
@@ -476,6 +526,21 @@ describe('StorefrontService', () => {
         },
         storeId: storeA,
       });
+    });
+
+    it('rejects publish when a referenced box no longer exists in store', async () => {
+      const { service, configModel, boxModel } = build();
+      configModel.findOne.mockReturnValue(
+        query(row({ draft: configWith([promoBoxSection()]), draftRevision: 1 })),
+      );
+      boxModel.find.mockReturnValue(query([]));
+
+      await expectError(service.publish(storeA, 'actor', 1), (err) => {
+        expect(err.errorCode).toBe(AppErrorCode.STOREFRONT_CONFIG_INVALID);
+        expect(err.errorParams.reason).toBe('box_not_in_store');
+        expect(err.errorParams.path).toBe('sections[0].boxId');
+      });
+      expect(configModel.findOneAndUpdate).not.toHaveBeenCalled();
     });
 
     it('publishes atomically with a pipeline update and keeps mode untouched', async () => {

@@ -14,6 +14,7 @@ import {
   type SupportedBillingDuration,
   SUPPORTED_BILLING_DURATIONS,
   isSupportedBillingDuration,
+  normalizeSubscriptionFeatures,
   resolveEffectiveSubscriptionStatus,
 } from '../../common/constants/subscription.const';
 import {
@@ -71,7 +72,7 @@ const DEFAULT_LIMITS: SubscriptionLimits = {
   maxProducts: null,
   maxTeamMembers: null,
 };
-const DEFAULT_FEATURES: SubscriptionFeatures = { pos: false };
+const DEFAULT_FEATURES: SubscriptionFeatures = { pos: false, designer: false };
 const DEFAULT_TRIAL: SubscriptionTrialConfig = { enabled: false, days: null };
 
 function escapeRegex(value: string): string {
@@ -205,7 +206,7 @@ export class PlansService {
         maxProducts: doc.limits?.maxProducts ?? null,
         maxTeamMembers: doc.limits?.maxTeamMembers ?? null,
       },
-      features: { pos: Boolean(doc.features?.pos) },
+      features: normalizeSubscriptionFeatures(doc.features),
       trial: {
         enabled: Boolean(doc.trial?.enabled),
         days: doc.trial?.enabled ? (doc.trial.days ?? null) : null,
@@ -816,6 +817,7 @@ export class PlansService {
   private cleanFeatures(input: Partial<SubscriptionFeatures>): Partial<SubscriptionFeatures> {
     const out: Partial<SubscriptionFeatures> = {};
     if (input.pos !== undefined) out.pos = Boolean(input.pos);
+    if (input.designer !== undefined) out.designer = Boolean(input.designer);
     return out;
   }
 
@@ -853,7 +855,7 @@ export class PlansService {
   private readFeatures(
     value: Partial<SubscriptionFeatures> | null | undefined,
   ): SubscriptionFeatures {
-    return { pos: this.subdocumentValue(value).pos === true };
+    return normalizeSubscriptionFeatures(this.subdocumentValue(value));
   }
 
   private readTrial(
@@ -1124,7 +1126,7 @@ export class PlansService {
       isDefaultForSignup: Boolean(doc.isDefaultForSignup),
       version: doc.version,
       limits: doc.limits ?? DEFAULT_LIMITS,
-      features: doc.features ?? DEFAULT_FEATURES,
+      features: normalizeSubscriptionFeatures(doc.features),
       trial: doc.trial ?? DEFAULT_TRIAL,
       storeCount: counts?.storeCount ?? 0,
       activeStoreCount: counts?.activeStoreCount ?? 0,

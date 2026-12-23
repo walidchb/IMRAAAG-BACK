@@ -29,8 +29,8 @@ export type SubscriptionSource =
   | 'legacy_backfill'
   | 'signup_default';
 
-/** The single commercial feature flag a plan can carry in V1. */
-export type SubscriptionFeatureKey = 'pos';
+/** Commercial feature flags a plan can carry. */
+export type SubscriptionFeatureKey = 'pos' | 'designer';
 
 /** Append-only audit action names recorded in `subscriptionevents`. */
 export enum SubscriptionEventAction {
@@ -65,6 +65,17 @@ export interface SubscriptionLimits {
 
 export interface SubscriptionFeatures {
   pos: boolean;
+  designer: boolean;
+}
+
+/** Normalise a stored/legacy feature block; missing flags default to `false`. */
+export function normalizeSubscriptionFeatures(
+  input: Partial<SubscriptionFeatures> | null | undefined,
+): SubscriptionFeatures {
+  return {
+    pos: input?.pos === true,
+    designer: input?.designer === true,
+  };
 }
 
 export interface SubscriptionTrialConfig {
@@ -277,7 +288,7 @@ export function effectiveEntitlements(
     ordersAllowance: ent?.ordersAllowance ?? limits.maxOrders,
     maxProducts: ent?.maxProducts ?? limits.maxProducts,
     maxTeamMembers: ent?.maxTeamMembers ?? limits.maxTeamMembers,
-    features: ent?.features ?? snapshot?.features ?? { pos: false },
+    features: normalizeSubscriptionFeatures(ent?.features ?? snapshot?.features),
     durationMonths: ent?.durationMonths ?? null,
     isLegacy,
   };

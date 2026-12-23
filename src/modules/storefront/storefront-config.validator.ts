@@ -540,6 +540,7 @@ function readCategoriesSection(
       'rows',
       'imageShape',
       'showImages',
+      'showBoxes',
     ],
     path,
   );
@@ -575,6 +576,14 @@ function readCategoriesSection(
           STOREFRONT_CATEGORY_DISPLAY_STYLES,
         );
 
+  const showBoxesRaw = obj.showBoxes;
+  if (
+    showBoxesRaw !== undefined &&
+    showBoxesRaw !== null &&
+    typeof showBoxesRaw !== 'boolean'
+  ) {
+    invalid(`${path}.showBoxes`, 'invalid_type');
+  }
   return {
     id,
     type: 'categories',
@@ -588,6 +597,7 @@ function readCategoriesSection(
     rows: readCategoryRows(obj.rows, `${path}.rows`),
     imageShape: readCategoryShape(obj.imageShape, `${path}.imageShape`),
     showImages: readBoolean(obj.showImages, `${path}.showImages`),
+    showBoxes: showBoxesRaw === true,
   };
 }
 
@@ -686,6 +696,7 @@ function readPromoBannerSection(
       'enabled',
       'spacing',
       'productId',
+      'boxId',
       'image',
       'mobileImage',
       'imageHeight',
@@ -698,11 +709,26 @@ function readPromoBannerSection(
     ],
     path,
   );
+  const productId =
+    obj.productId === undefined ||
+    obj.productId === null ||
+    (typeof obj.productId === 'string' && obj.productId.trim() === '')
+      ? ''
+      : readObjectId(obj.productId, `${path}.productId`);
+  const boxId =
+    obj.boxId === undefined ||
+    obj.boxId === null ||
+    (typeof obj.boxId === 'string' && obj.boxId.trim() === '')
+      ? null
+      : readObjectId(obj.boxId, `${path}.boxId`);
+  if (!productId && !boxId) invalid(`${path}.productId`, 'invalid_id');
+  if (productId && boxId) invalid(`${path}.boxId`, 'invalid_value');
   return {
     id,
     type: 'promoBanner',
     enabled,
-    productId: readObjectId(obj.productId, `${path}.productId`),
+    productId,
+    boxId,
     image: readImageUrl(obj.image, `${path}.image`, { nullable: true }),
     mobileImage: readImageUrl(obj.mobileImage, `${path}.mobileImage`, { nullable: true }),
     imageHeight:

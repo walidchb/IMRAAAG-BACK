@@ -82,12 +82,14 @@ export const STOREFRONT_CATEGORY_DEFAULTS = {
   rows: 1,
   imageShape: 'rounded',
   showImages: true,
+  showBoxes: false,
 } as const satisfies {
   displayStyle: StorefrontCategoryDisplayStyle;
   columns: StorefrontCategoryColumns;
   rows: StorefrontCategoryRows;
   imageShape: StorefrontCategoryShape;
   showImages: boolean;
+  showBoxes: boolean;
 };
 
 export const STOREFRONT_PROMO_LAYOUTS = ['fullWidth', 'split', 'background'] as const;
@@ -253,6 +255,7 @@ export interface StorefrontCategoriesSection {
   rows: StorefrontCategoryRows;
   imageShape: StorefrontCategoryShape;
   showImages: boolean;
+  showBoxes: boolean;
 }
 
 export type StorefrontProductCollectionSource =
@@ -276,6 +279,7 @@ export interface StorefrontPromoBannerSection {
   enabled: boolean;
   spacing: StorefrontSectionSpacing;
   productId: string;
+  boxId: string | null;
   image: string | null;
   mobileImage: string | null;
   imageHeight: StorefrontPromoImageHeight;

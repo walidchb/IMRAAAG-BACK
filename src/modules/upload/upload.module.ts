@@ -6,6 +6,8 @@ import { UploadService } from './upload.service';
 import { UploadSizeGuard } from './upload-size.guard';
 import { IMAGE_CONFIG } from './image.config';
 import { StoresModule } from '../stores/stores.module';
+import { SubscriptionsModule } from '../subscriptions/subscriptions.module';
+import { DesignerSubscriptionGuard } from '../subscriptions/guards/designer-subscription.guard';
 import { memoryStorage } from 'multer';
 
 @Module({
@@ -22,9 +24,10 @@ import { memoryStorage } from 'multer';
     // StoresModule already imports UploadModule (it deletes old images on update), so the
     // dependency is circular by design and deliberately lazy.
     forwardRef(() => StoresModule),
+    SubscriptionsModule,
   ],
   controllers: [UploadController],
-  providers: [UploadService, UploadSizeGuard],
+  providers: [UploadService, UploadSizeGuard, DesignerSubscriptionGuard],
   exports: [UploadService],
 })
 export class UploadModule {}

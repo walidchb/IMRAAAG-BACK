@@ -45,6 +45,7 @@ async function main() {
   let expiredStoredActive = 0;
   let snapshotDrift = 0;
   let posMismatch = 0;
+  let designerMismatch = 0;
   let orphan = 0;
   let inactivePlanAssigned = 0;
   let usageDrift = 0;
@@ -73,6 +74,11 @@ async function main() {
       if (!plan.isActive) inactivePlanAssigned += 1;
       if (plan.version !== sub.planSnapshot?.planVersion) snapshotDrift += 1;
       if (Boolean(plan.features?.pos) !== Boolean(sub.planSnapshot?.features?.pos)) posMismatch += 1;
+      if (
+        Boolean(plan.features?.designer) !== Boolean(sub.planSnapshot?.features?.designer)
+      ) {
+        designerMismatch += 1;
+      }
     }
 
     // Billing/entitlement integrity (read-only reporting; never auto-fixed here).
@@ -153,6 +159,7 @@ async function main() {
   console.log(`stored active/trialing past endDate: ${expiredStoredActive}`);
   console.log(`snapshot drift (plan version differs): ${snapshotDrift}`);
   console.log(`POS mismatch (snapshot vs live plan): ${posMismatch}`);
+  console.log(`Designer mismatch (snapshot vs live plan): ${designerMismatch}`);
   console.log(`inactive plans still assigned: ${inactivePlanAssigned}`);
   console.log(`order-usage drift: ${usageDrift}`);
   console.log(`legacy snapshots without billing/entitlements: ${legacySnapshots}`);

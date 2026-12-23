@@ -193,6 +193,18 @@ describe('validateStorefrontConfig', () => {
     expect(result.sections[2].rows).toBe(1);
     expect(result.sections[2].imageShape).toBe('rounded');
     expect(result.sections[2].showImages).toBe(true);
+    expect(result.sections[2].showBoxes).toBe(false);
+  });
+
+  it('accepts the showBoxes flag and rejects non-boolean values', () => {
+    const withBoxes = fullConfig();
+    withBoxes.sections[2].showBoxes = true;
+    const result: any = validateStorefrontConfig(withBoxes);
+    expect(result.sections[2].showBoxes).toBe(true);
+
+    const badBoxes = fullConfig();
+    (badBoxes.sections[2] as any).showBoxes = 'yes';
+    expectInvalid(badBoxes, { path: 'sections[2].showBoxes', reason: 'invalid_type' });
   });
 
   it('accepts explicit slider and image grid settings', () => {
@@ -371,6 +383,29 @@ describe('validateStorefrontConfig', () => {
     const badLayout = fullConfig();
     badLayout.sections[6].layout = 'masonry';
     expectInvalid(badLayout, { path: 'sections[6].layout', reason: 'invalid_value' });
+  });
+
+  it('accepts a promo banner targeting a box and rejects target conflicts', () => {
+    const boxTarget = fullConfig();
+    boxTarget.sections[6].productId = '';
+    boxTarget.sections[6].boxId = 'dddddddddddddddddddddddd';
+    const result: any = validateStorefrontConfig(boxTarget);
+    expect(result.sections[6].productId).toBe('');
+    expect(result.sections[6].boxId).toBe('dddddddddddddddddddddddd');
+
+    const neither = fullConfig();
+    neither.sections[6].productId = '';
+    neither.sections[6].boxId = null;
+    expectInvalid(neither, { path: 'sections[6].productId', reason: 'invalid_id' });
+
+    const both = fullConfig();
+    both.sections[6].boxId = 'dddddddddddddddddddddddd';
+    expectInvalid(both, { path: 'sections[6].boxId', reason: 'invalid_value' });
+
+    const badBoxId = fullConfig();
+    badBoxId.sections[6].productId = '';
+    badBoxId.sections[6].boxId = 'not-an-id';
+    expectInvalid(badBoxId, { path: 'sections[6].boxId', reason: 'invalid_id' });
   });
 
   it('defaults promo image height to auto, accepts full and rejects invalid values', () => {

@@ -27,6 +27,7 @@ function build() {
   };
   const productModel: any = { find: jest.fn(() => query([])) };
   const categoryModel: any = { find: jest.fn(() => query([])) };
+  const boxModel: any = { find: jest.fn(() => query([])) };
   const storesService: any = {
     findOne: jest.fn().mockImplementation(async (id: string) => ({
       _id: new Types.ObjectId(id),
@@ -36,6 +37,7 @@ function build() {
     configModel,
     productModel,
     categoryModel,
+    boxModel,
     storesService,
   );
   return { service, configModel, productModel, categoryModel, storesService };
