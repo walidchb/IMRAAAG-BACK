@@ -1,10 +1,12 @@
 import { AppException } from '../../common/errors/app-exception';
 import { AppErrorCode } from '../../common/errors/error-codes.enum';
 import {
+  STOREFRONT_BRAND_DISPLAYS,
   STOREFRONT_BUTTON_SHAPES,
   STOREFRONT_CATEGORY_DEFAULTS,
   STOREFRONT_CATEGORY_DISPLAY_STYLES,
   STOREFRONT_CATEGORY_SHAPES,
+  STOREFRONT_FEATURE_ICONS,
   STOREFRONT_FONTS,
   STOREFRONT_HERO_HEIGHTS,
   STOREFRONT_HERO_LAYOUTS,
@@ -13,6 +15,7 @@ import {
   STOREFRONT_LIMITS,
   STOREFRONT_LEGACY_CATEGORY_DISPLAY_STYLES,
   STOREFRONT_LOCALES,
+  STOREFRONT_LOGO_SHAPES,
   STOREFRONT_NAVBAR_VARIANTS,
   STOREFRONT_PROMO_IMAGE_HEIGHTS,
   STOREFRONT_PROMO_LAYOUTS,
@@ -25,12 +28,18 @@ import {
   STOREFRONT_TEXT_ALIGNS,
   STOREFRONT_TEXT_POSITIONS,
   StorefrontAnnouncementConfig,
+  StorefrontBrandDisplay,
   StorefrontCategoriesSection,
   StorefrontCategoryColumns,
   StorefrontCategoryDisplayStyle,
   StorefrontCategoryRows,
   StorefrontCategoryShape,
   StorefrontConfigPayload,
+  StorefrontFaqItem,
+  StorefrontFaqSection,
+  StorefrontFeatureIcon,
+  StorefrontFeaturesGridItem,
+  StorefrontFeaturesGridSection,
   StorefrontFooterConfig,
   StorefrontHeroHeight,
   StorefrontHeroLayout,
@@ -40,6 +49,7 @@ import {
   StorefrontImageRatio,
   StorefrontImageWithTextSection,
   StorefrontLocalizedText,
+  StorefrontLogoShape,
   StorefrontNavbarConfig,
   StorefrontNavbarVariant,
   StorefrontProductCardConfig,
@@ -81,7 +91,7 @@ const PRODUCT_CARD_KEYS = [
   'showDescription',
   'showPrice',
 ];
-const NAVBAR_KEYS = ['variant'];
+const NAVBAR_KEYS = ['variant', 'brandDisplay', 'logoShape'];
 const ANNOUNCEMENT_KEYS = ['enabled', 'text', 'backgroundColor', 'textColor', 'textAlign'];
 const FOOTER_KEYS = ['backgroundColor', 'textColor', 'showLogo'];
 
@@ -164,6 +174,17 @@ function readEnum<T extends string>(
     invalid(path, 'invalid_value');
   }
   return value as T;
+}
+
+/** Pre-branding payloads omit these fields; missing/null keeps the previous appearance. */
+function readOptionalEnum<T extends string>(
+  value: unknown,
+  path: string,
+  allowed: readonly T[],
+  fallback: T,
+): T {
+  if (value === undefined || value === null) return fallback;
+  return readEnum(value, path, allowed);
 }
 
 function readHexColor(value: unknown, path: string): string {
@@ -317,6 +338,18 @@ function readNavbar(value: unknown, path: string): StorefrontNavbarConfig {
       obj.variant,
       `${path}.variant`,
       STOREFRONT_NAVBAR_VARIANTS,
+    ),
+    brandDisplay: readOptionalEnum<StorefrontBrandDisplay>(
+      obj.brandDisplay,
+      `${path}.brandDisplay`,
+      STOREFRONT_BRAND_DISPLAYS,
+      'logoAndName',
+    ),
+    logoShape: readOptionalEnum<StorefrontLogoShape>(
+      obj.logoShape,
+      `${path}.logoShape`,
+      STOREFRONT_LOGO_SHAPES,
+      'circle',
     ),
   };
 }
@@ -760,6 +793,117 @@ function readPromoBannerSection(
   };
 }
 
+const FAQ_ITEM_KEYS = ['id', 'question', 'answer'];
+
+function readFaqItems(value: unknown, path: string): StorefrontFaqItem[] {
+  const rawItems = readArray(value, path);
+  if (rawItems.length > STOREFRONT_LIMITS.maxFaqItems) invalid(path, 'max_items');
+  const seenItemIds = new Set<string>();
+  return rawItems.map((raw, index) => {
+    const itemPath = `${path}[${index}]`;
+    const obj = requireObject(raw, itemPath);
+    assertKnownKeys(obj, FAQ_ITEM_KEYS, itemPath);
+    const id = readUuid(obj.id, `${itemPath}.id`);
+    const key = id.toLowerCase();
+    if (seenItemIds.has(key)) invalid(`${itemPath}.id`, 'duplicate_id');
+    seenItemIds.add(key);
+    return {
+      id,
+      question: readLocalizedText(obj.question, `${itemPath}.question`, {
+        required: true,
+        max: STOREFRONT_LIMITS.maxFaqQuestion,
+      }),
+      answer: readLocalizedText(obj.answer, `${itemPath}.answer`, {
+        required: true,
+        max: STOREFRONT_LIMITS.maxFaqAnswer,
+      }),
+    };
+  });
+}
+
+function readFaqSection(
+  obj: JsonObject,
+  path: string,
+  id: string,
+  enabled: boolean,
+): Omit<StorefrontFaqSection, 'spacing'> {
+  assertKnownKeys(
+    obj,
+    ['id', 'type', 'enabled', 'spacing', 'title', 'subtitle', 'items'],
+    path,
+  );
+  return {
+    id,
+    type: 'faq',
+    enabled,
+    title: readLocalizedText(obj.title, `${path}.title`, {
+      max: STOREFRONT_LIMITS.maxSectionTitle,
+    }),
+    subtitle: readLocalizedText(obj.subtitle, `${path}.subtitle`, {
+      max: STOREFRONT_LIMITS.maxFaqSubtitle,
+    }),
+    items: readFaqItems(obj.items, `${path}.items`),
+  };
+}
+
+const FEATURE_ITEM_KEYS = ['id', 'icon', 'heading', 'description'];
+
+function readFeatureItems(value: unknown, path: string): StorefrontFeaturesGridItem[] {
+  const rawItems = readArray(value, path);
+  if (rawItems.length > STOREFRONT_LIMITS.maxFeatureItems) invalid(path, 'max_items');
+  const seenItemIds = new Set<string>();
+  return rawItems.map((raw, index) => {
+    const itemPath = `${path}[${index}]`;
+    const obj = requireObject(raw, itemPath);
+    assertKnownKeys(obj, FEATURE_ITEM_KEYS, itemPath);
+    const id = readUuid(obj.id, `${itemPath}.id`);
+    const key = id.toLowerCase();
+    if (seenItemIds.has(key)) invalid(`${itemPath}.id`, 'duplicate_id');
+    seenItemIds.add(key);
+    return {
+      id,
+      icon: readEnum<StorefrontFeatureIcon>(
+        obj.icon,
+        `${itemPath}.icon`,
+        STOREFRONT_FEATURE_ICONS,
+      ),
+      heading: readLocalizedText(obj.heading, `${itemPath}.heading`, {
+        required: true,
+        max: STOREFRONT_LIMITS.maxFeatureHeading,
+      }),
+      description: readLocalizedText(obj.description, `${itemPath}.description`, {
+        required: true,
+        max: STOREFRONT_LIMITS.maxFeatureDescription,
+      }),
+    };
+  });
+}
+
+function readFeaturesGridSection(
+  obj: JsonObject,
+  path: string,
+  id: string,
+  enabled: boolean,
+): Omit<StorefrontFeaturesGridSection, 'spacing'> {
+  assertKnownKeys(
+    obj,
+    ['id', 'type', 'enabled', 'spacing', 'title', 'subtitle', 'items'],
+    path,
+  );
+  return {
+    id,
+    type: 'featuresGrid',
+    enabled,
+    title: readLocalizedText(obj.title, `${path}.title`, {
+      max: STOREFRONT_LIMITS.maxSectionTitle,
+    }),
+    subtitle: readLocalizedText(obj.subtitle, `${path}.subtitle`, {
+      max: STOREFRONT_LIMITS.maxFeaturesSubtitle,
+    }),
+    items: readFeatureItems(obj.items, `${path}.items`),
+  };
+}
+
 function readSection(raw: unknown, index: number, seenIds: Set<string>): StorefrontSection {
   const path = `sections[${index}]`;
   const obj = requireObject(raw, path);
@@ -787,6 +931,10 @@ function readSection(raw: unknown, index: number, seenIds: Set<string>): Storefr
       return { ...readProductCollectionSection(obj, path, id, enabled), spacing };
     case 'promoBanner':
       return { ...readPromoBannerSection(obj, path, id, enabled), spacing };
+    case 'faq':
+      return { ...readFaqSection(obj, path, id, enabled), spacing };
+    case 'featuresGrid':
+      return { ...readFeaturesGridSection(obj, path, id, enabled), spacing };
     default:
       invalid(`${path}.type`, 'invalid_value');
   }

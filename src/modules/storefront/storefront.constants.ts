@@ -54,6 +54,12 @@ export type StorefrontImagePosition = (typeof STOREFRONT_IMAGE_POSITIONS)[number
 export const STOREFRONT_NAVBAR_VARIANTS = ['search', 'categories'] as const;
 export type StorefrontNavbarVariant = (typeof STOREFRONT_NAVBAR_VARIANTS)[number];
 
+export const STOREFRONT_BRAND_DISPLAYS = ['logoAndName', 'logoOnly', 'nameOnly'] as const;
+export type StorefrontBrandDisplay = (typeof STOREFRONT_BRAND_DISPLAYS)[number];
+
+export const STOREFRONT_LOGO_SHAPES = ['circle', 'square'] as const;
+export type StorefrontLogoShape = (typeof STOREFRONT_LOGO_SHAPES)[number];
+
 export const STOREFRONT_HERO_LAYOUTS = ['fullWidth', 'split', 'background'] as const;
 export type StorefrontHeroLayout = (typeof STOREFRONT_HERO_LAYOUTS)[number];
 
@@ -98,12 +104,40 @@ export type StorefrontPromoLayout = (typeof STOREFRONT_PROMO_LAYOUTS)[number];
 export const STOREFRONT_PROMO_IMAGE_HEIGHTS = ['auto', 'full'] as const;
 export type StorefrontPromoImageHeight = (typeof STOREFRONT_PROMO_IMAGE_HEIGHTS)[number];
 
+/** Curated decorative icons for the Store Highlights grid (mapped to Lucide on the frontends). */
+export const STOREFRONT_FEATURE_ICONS = [
+  'truck',
+  'package',
+  'packageCheck',
+  'creditCard',
+  'banknote',
+  'shieldCheck',
+  'badgeCheck',
+  'refreshCcw',
+  'repeat',
+  'headphones',
+  'heart',
+  'gift',
+  'clock',
+  'mapPin',
+  'shoppingBag',
+  'checkCircle',
+  'store',
+  'sparkles',
+  'messageCircle',
+  'phone',
+  'wallet',
+] as const;
+export type StorefrontFeatureIcon = (typeof STOREFRONT_FEATURE_ICONS)[number];
+
 export const STOREFRONT_SECTION_TYPES = [
   'hero',
   'imageWithText',
   'categories',
   'productCollection',
   'promoBanner',
+  'faq',
+  'featuresGrid',
 ] as const;
 export type StorefrontSectionType = (typeof STOREFRONT_SECTION_TYPES)[number];
 
@@ -152,6 +186,14 @@ export const STOREFRONT_LIMITS = {
   maxSectionTitle: 80,
   maxAnnouncementText: 200,
   maxImageUrl: 2048,
+  maxFaqItems: 50,
+  maxFaqSubtitle: 300,
+  maxFaqQuestion: 300,
+  maxFaqAnswer: 2000,
+  maxFeatureItems: 24,
+  maxFeaturesSubtitle: 300,
+  maxFeatureHeading: 80,
+  maxFeatureDescription: 300,
 } as const;
 
 export const STOREFRONT_COLOR_DEFAULTS: StorefrontThemeColors = {
@@ -190,6 +232,8 @@ export interface StorefrontTheme {
 
 export interface StorefrontNavbarConfig {
   variant: StorefrontNavbarVariant;
+  brandDisplay: StorefrontBrandDisplay;
+  logoShape: StorefrontLogoShape;
 }
 
 export interface StorefrontAnnouncementConfig {
@@ -291,12 +335,57 @@ export interface StorefrontPromoBannerSection {
   textAlign: StorefrontTextAlign;
 }
 
+export interface StorefrontFaqItem {
+  id: string;
+  question: StorefrontLocalizedText;
+  answer: StorefrontLocalizedText;
+}
+
+/**
+ * Ordered FAQ content. Item order is the array order (same convention as categoryIds /
+ * productIds); there is no redundant `order` field. Item count is capped by `maxFaqItems`
+ * and the whole payload is still bounded by `maxConfigBytes`.
+ */
+export interface StorefrontFaqSection {
+  id: string;
+  type: 'faq';
+  enabled: boolean;
+  spacing: StorefrontSectionSpacing;
+  title: StorefrontLocalizedText;
+  subtitle: StorefrontLocalizedText;
+  items: StorefrontFaqItem[];
+}
+
+export interface StorefrontFeaturesGridItem {
+  id: string;
+  icon: StorefrontFeatureIcon;
+  heading: StorefrontLocalizedText;
+  description: StorefrontLocalizedText;
+}
+
+/**
+ * Ordered store highlights (features grid). Item order is the array order (same convention as
+ * FAQ items / categoryIds / productIds); there is no redundant `order` field. Item count is
+ * capped by `maxFeatureItems` and the whole payload is still bounded by `maxConfigBytes`.
+ */
+export interface StorefrontFeaturesGridSection {
+  id: string;
+  type: 'featuresGrid';
+  enabled: boolean;
+  spacing: StorefrontSectionSpacing;
+  title: StorefrontLocalizedText;
+  subtitle: StorefrontLocalizedText;
+  items: StorefrontFeaturesGridItem[];
+}
+
 export type StorefrontSection =
   | StorefrontHeroSection
   | StorefrontImageWithTextSection
   | StorefrontCategoriesSection
   | StorefrontProductCollectionSection
-  | StorefrontPromoBannerSection;
+  | StorefrontPromoBannerSection
+  | StorefrontFaqSection
+  | StorefrontFeaturesGridSection;
 
 export interface StorefrontConfigPayload {
   schemaVersion: typeof STOREFRONT_SCHEMA_VERSION;
@@ -324,7 +413,7 @@ export function createDefaultStorefrontConfig(): StorefrontConfigPayload {
         showPrice: true,
       },
     },
-    navbar: { variant: 'search' },
+    navbar: { variant: 'search', brandDisplay: 'logoAndName', logoShape: 'circle' },
     announcement: {
       enabled: false,
       text: emptyStorefrontText(),

@@ -2,6 +2,7 @@ import { AppException } from '../../common/errors/app-exception';
 import { AppErrorCode } from '../../common/errors/error-codes.enum';
 import {
   createDefaultStorefrontConfig,
+  STOREFRONT_FEATURE_ICONS,
   STOREFRONT_LIMITS,
   STOREFRONT_SCHEMA_VERSION,
 } from './storefront.constants';
@@ -240,6 +241,48 @@ describe('validateStorefrontConfig', () => {
 
   it('accepts the materialized default template', () => {
     expect(() => validateStorefrontConfig(createDefaultStorefrontConfig())).not.toThrow();
+  });
+
+  it('defaults navbar branding for legacy payloads and preserves explicit values', () => {
+    const legacy: any = validateStorefrontConfig(fullConfig());
+    expect(legacy.navbar).toEqual({
+      variant: 'categories',
+      brandDisplay: 'logoAndName',
+      logoShape: 'circle',
+    });
+
+    const branded = fullConfig();
+    branded.navbar = {
+      variant: 'search',
+      brandDisplay: 'logoOnly',
+      logoShape: 'square',
+    };
+    const result: any = validateStorefrontConfig(branded);
+    expect(result.navbar).toEqual({
+      variant: 'search',
+      brandDisplay: 'logoOnly',
+      logoShape: 'square',
+    });
+
+    const nameOnly = fullConfig();
+    nameOnly.navbar = { variant: 'search', brandDisplay: 'nameOnly' };
+    const nameOnlyResult: any = validateStorefrontConfig(nameOnly);
+    expect(nameOnlyResult.navbar.brandDisplay).toBe('nameOnly');
+    expect(nameOnlyResult.navbar.logoShape).toBe('circle');
+  });
+
+  it('rejects invalid navbar branding values and unknown navbar keys', () => {
+    const badDisplay = fullConfig();
+    badDisplay.navbar.brandDisplay = 'logoAndTagline';
+    expectInvalid(badDisplay, { path: 'navbar.brandDisplay', reason: 'invalid_value' });
+
+    const badShape = fullConfig();
+    badShape.navbar.logoShape = 'rounded';
+    expectInvalid(badShape, { path: 'navbar.logoShape', reason: 'invalid_value' });
+
+    const unknown = fullConfig();
+    unknown.navbar.extra = true;
+    expectInvalid(unknown, { path: 'navbar.extra', reason: 'unknown_property' });
   });
 
   it('trims text, uppercases colors and dedupes id lists keeping order', () => {
@@ -718,6 +761,549 @@ describe('validateStorefrontConfig', () => {
     expectInvalid(badCardBool, {
       path: 'theme.productCard.showPrice',
       reason: 'invalid_type',
+    });
+  });
+
+  describe('FAQ sections', () => {
+    const FAQ_ITEM_1 = 'f1111111-1111-4111-8111-111111111111';
+    const FAQ_ITEM_2 = 'f2222222-2222-4222-8222-222222222222';
+
+    const faqItem = (overrides: Record<string, unknown> = {}) => ({
+      id: FAQ_ITEM_1,
+      question: 'Do you deliver?',
+      answer: 'Yes, across the country.',
+      ...overrides,
+    });
+
+    const faqSection = (overrides: Record<string, unknown> = {}) => ({
+      id: SECTION_IDS[0],
+      type: 'faq',
+      enabled: true,
+      title: 'Frequently asked questions',
+      subtitle: 'Everything you need to know',
+      items: [
+        faqItem(),
+        faqItem({
+          id: FAQ_ITEM_2,
+          question: { en: 'Which payment?', ar: 'ما طريقة الدفع؟', fr: 'Quel paiement ?' },
+          answer: { en: 'Cash on delivery', ar: 'الدفع عند الاستلام', fr: 'Paiement à la livraison' },
+        }),
+      ],
+      ...overrides,
+    });
+
+    const faqOnly = (overrides: Record<string, unknown> = {}) => {
+      const config = fullConfig();
+      config.sections = [faqSection(overrides)];
+      return config;
+    };
+
+    it('accepts an FAQ section, preserves item order and normalizes localized text', () => {
+      const config = fullConfig();
+      config.sections = [
+        {
+          id: SECTION_IDS[0],
+          type: 'faq',
+          enabled: true,
+          title: '  Questions fréquentes  ',
+          subtitle: { en: '  Everything you need  ', ar: '', fr: '' },
+          items: [
+            { id: FAQ_ITEM_1, question: 'Do you deliver?', answer: 'Yes, everywhere.' },
+            {
+              id: FAQ_ITEM_2,
+              question: { en: 'Payment?', ar: 'الدفع؟', fr: 'Paiement ?' },
+              answer: { en: 'Cash', ar: 'نقداً', fr: 'Espèces' },
+            },
+          ],
+        },
+      ];
+
+      const result: any = validateStorefrontConfig(config);
+      expect(result.sections[0].type).toBe('faq');
+      expect(result.sections[0].title).toEqual({
+        en: 'Questions fréquentes',
+        ar: 'Questions fréquentes',
+        fr: 'Questions fréquentes',
+      });
+      expect(result.sections[0].subtitle).toEqual({
+        en: 'Everything you need',
+        ar: '',
+        fr: '',
+      });
+      expect(result.sections[0].items.map((item: any) => item.id)).toEqual([
+        FAQ_ITEM_1,
+        FAQ_ITEM_2,
+      ]);
+      expect(result.sections[0].items[0].question).toEqual({
+        en: 'Do you deliver?',
+        ar: 'Do you deliver?',
+        fr: 'Do you deliver?',
+      });
+      expect(result.sections[0].items[1].answer.ar).toBe('نقداً');
+    });
+
+    it('accepts an empty FAQ items list and optional title/subtitle', () => {
+      const config = fullConfig();
+      config.sections = [
+        { id: SECTION_IDS[0], type: 'faq', enabled: true, items: [] },
+      ];
+      const result: any = validateStorefrontConfig(config);
+      expect(result.sections[0].items).toEqual([]);
+      expect(result.sections[0].title).toEqual({ en: '', ar: '', fr: '' });
+      expect(result.sections[0].subtitle).toEqual({ en: '', ar: '', fr: '' });
+    });
+
+    it('keeps existing section types alongside FAQ', () => {
+      const config = fullConfig();
+      config.sections = [
+        config.sections[0],
+        faqSection({ id: SECTION_IDS[1] }),
+        config.sections[6],
+      ];
+      const result: any = validateStorefrontConfig(config);
+      expect(result.sections.map((section: any) => section.type)).toEqual([
+        'hero',
+        'faq',
+        'promoBanner',
+      ]);
+      expect(result.sections[1].items).toHaveLength(2);
+    });
+
+    it('rejects a FAQ item with a missing or empty question', () => {
+      const missing = faqOnly({
+        items: [{ id: FAQ_ITEM_1, answer: 'Answer' }],
+      });
+      expectInvalid(missing, {
+        path: 'sections[0].items[0].question',
+        reason: 'required',
+      });
+
+      for (const question of ['   ', '', { en: '', ar: '', fr: '' }]) {
+        expectInvalid(faqOnly({ items: [faqItem({ question })] }), {
+          path: 'sections[0].items[0].question',
+          reason: 'required',
+        });
+      }
+    });
+
+    it('rejects a FAQ item with a missing or empty answer', () => {
+      const missing = faqOnly({
+        items: [{ id: FAQ_ITEM_1, question: 'Question?' }],
+      });
+      expectInvalid(missing, {
+        path: 'sections[0].items[0].answer',
+        reason: 'required',
+      });
+
+      for (const answer of ['   ', '', { en: '', ar: '', fr: '' }]) {
+        expectInvalid(faqOnly({ items: [faqItem({ answer })] }), {
+          path: 'sections[0].items[0].answer',
+          reason: 'required',
+        });
+      }
+    });
+
+    it('rejects invalid FAQ item ids, duplicates, unknown keys and bad item shapes', () => {
+      expectInvalid(
+        faqOnly({ items: [faqItem({ id: 'not-a-uuid' })] }),
+        { path: 'sections[0].items[0].id', reason: 'invalid_uuid' },
+      );
+
+      expectInvalid(
+        faqOnly({ items: [faqItem(), faqItem()] }),
+        { path: 'sections[0].items[1].id', reason: 'duplicate_id' },
+      );
+
+      expectInvalid(
+        faqOnly({ items: [faqItem({ order: 0 })] }),
+        { path: 'sections[0].items[0].order', reason: 'unknown_property' },
+      );
+
+      expectInvalid(faqOnly({ items: ['not-an-object'] }), {
+        path: 'sections[0].items[0]',
+        reason: 'invalid_type',
+      });
+
+      expectInvalid(faqOnly({ items: 'not-an-array' }), {
+        path: 'sections[0].items',
+        reason: 'invalid_type',
+      });
+
+      expectInvalid(faqOnly({ items: undefined }), {
+        path: 'sections[0].items',
+        reason: 'invalid_type',
+      });
+    });
+
+    it('enforces FAQ text limits and localized types', () => {
+      expectInvalid(
+        faqOnly({
+          items: [faqItem({ question: 'x'.repeat(STOREFRONT_LIMITS.maxFaqQuestion + 1) })],
+        }),
+        { path: 'sections[0].items[0].question', reason: 'too_long' },
+      );
+
+      expectInvalid(
+        faqOnly({
+          items: [faqItem({ answer: 'x'.repeat(STOREFRONT_LIMITS.maxFaqAnswer + 1) })],
+        }),
+        { path: 'sections[0].items[0].answer', reason: 'too_long' },
+      );
+
+      expectInvalid(
+        faqOnly({
+          title: 'x'.repeat(STOREFRONT_LIMITS.maxSectionTitle + 1),
+        }),
+        { path: 'sections[0].title', reason: 'too_long' },
+      );
+
+      expectInvalid(
+        faqOnly({
+          subtitle: 'x'.repeat(STOREFRONT_LIMITS.maxFaqSubtitle + 1),
+        }),
+        { path: 'sections[0].subtitle', reason: 'too_long' },
+      );
+
+      expectInvalid(
+        faqOnly({
+          items: [faqItem({ answer: { en: 'ok', ar: 42, fr: '' } })],
+        }),
+        { path: 'sections[0].items[0].answer.ar', reason: 'invalid_type' },
+      );
+    });
+
+    it('rejects unknown FAQ section properties', () => {
+      expectInvalid(faqOnly({ productId: 'abcdefabcdefabcdefabcdef' }), {
+        path: 'sections[0].productId',
+        reason: 'unknown_property',
+      });
+    });
+
+    it('enforces the FAQ item count limit', () => {
+      const items = Array.from({ length: STOREFRONT_LIMITS.maxFaqItems }, (_, index) =>
+        faqItem({
+          id: `f${String(index + 1).padStart(7, '0')}-1111-4111-8111-${String(index + 1).padStart(12, '0')}`,
+        }),
+      );
+      expect(() => validateStorefrontConfig(faqOnly({ items }))).not.toThrow();
+      expectInvalid(
+        faqOnly({
+          items: [
+            ...items,
+            faqItem({ id: 'f9999999-9999-4999-8999-999999999999' }),
+          ],
+        }),
+        { path: 'sections[0].items', reason: 'max_items' },
+      );
+    });
+  });
+
+  describe('Features grid sections', () => {
+    const FEATURE_ITEM_1 = 'c1111111-1111-4111-8111-111111111111';
+    const FEATURE_ITEM_2 = 'c2222222-2222-4222-8222-222222222222';
+    const FEATURE_ITEM_3 = 'c3333333-3333-4333-8333-333333333333';
+    const FEATURE_ITEM_4 = 'c4444444-4444-4444-8444-444444444444';
+    const FEATURE_ITEM_5 = 'c5555555-5555-4555-8555-555555555555';
+    const FEATURE_ITEM_6 = 'c6666666-6666-4666-8666-666666666666';
+
+    const featureItem = (overrides: Record<string, unknown> = {}) => ({
+      id: FEATURE_ITEM_1,
+      icon: 'truck',
+      heading: 'Delivery to all 58 wilayas',
+      description: 'Home delivery or pickup point.',
+      ...overrides,
+    });
+
+    const featuresSection = (overrides: Record<string, unknown> = {}) => ({
+      id: SECTION_IDS[0],
+      type: 'featuresGrid',
+      enabled: true,
+      title: 'Why shop with us',
+      subtitle: 'Our promises',
+      items: [
+        featureItem(),
+        featureItem({
+          id: FEATURE_ITEM_2,
+          icon: 'creditCard',
+          heading: { en: 'Cash on delivery', ar: 'الدفع عند الاستلام', fr: 'Paiement à la livraison' },
+          description: {
+            en: 'Pay when your order arrives.',
+            ar: 'ادفعي عند وصول طلبك.',
+            fr: 'Payez à la réception de votre commande.',
+          },
+        }),
+      ],
+      ...overrides,
+    });
+
+    const featuresOnly = (overrides: Record<string, unknown> = {}) => {
+      const config = fullConfig();
+      config.sections = [featuresSection(overrides)];
+      return config;
+    };
+
+    it('accepts a features grid section, preserves item order and normalizes localized text', () => {
+      const config = fullConfig();
+      config.sections = [
+        {
+          id: SECTION_IDS[0],
+          type: 'featuresGrid',
+          enabled: true,
+          title: '  Nos engagements  ',
+          subtitle: { en: '  Shop with confidence  ', ar: '', fr: '' },
+          items: [
+            featureItem(),
+            {
+              id: FEATURE_ITEM_2,
+              icon: 'packageCheck',
+              heading: { en: 'Inspect before paying', ar: 'عايني طلبك قبل الدفع', fr: 'Vérifiez avant de payer' },
+              description: {
+                en: 'Open the parcel before paying.',
+                ar: 'تفتحين الطرد ثم تدفعين.',
+                fr: 'Ouvrez le colis avant de payer.',
+              },
+            },
+            featureItem({
+              id: FEATURE_ITEM_3,
+              icon: 'refreshCcw',
+              heading: 'Easy returns',
+              description: 'Exchange or return within 7 days.',
+            }),
+          ],
+        },
+      ];
+
+      const result: any = validateStorefrontConfig(config);
+      expect(result.sections[0].type).toBe('featuresGrid');
+      expect(result.sections[0].title).toEqual({
+        en: 'Nos engagements',
+        ar: 'Nos engagements',
+        fr: 'Nos engagements',
+      });
+      expect(result.sections[0].subtitle).toEqual({
+        en: 'Shop with confidence',
+        ar: '',
+        fr: '',
+      });
+      expect(result.sections[0].items.map((item: any) => item.id)).toEqual([
+        FEATURE_ITEM_1,
+        FEATURE_ITEM_2,
+        FEATURE_ITEM_3,
+      ]);
+      expect(result.sections[0].items.map((item: any) => item.icon)).toEqual([
+        'truck',
+        'packageCheck',
+        'refreshCcw',
+      ]);
+      expect(result.sections[0].items[0].heading).toEqual({
+        en: 'Delivery to all 58 wilayas',
+        ar: 'Delivery to all 58 wilayas',
+        fr: 'Delivery to all 58 wilayas',
+      });
+      expect(result.sections[0].items[1].heading.ar).toBe('عايني طلبك قبل الدفع');
+      expect(result.sections[0].items[1].description.fr).toBe('Ouvrez le colis avant de payer.');
+    });
+
+    it('accepts empty items, optional title/subtitle and more than four items', () => {
+      const emptyConfig = fullConfig();
+      emptyConfig.sections = [
+        { id: SECTION_IDS[0], type: 'featuresGrid', enabled: true, items: [] },
+      ];
+      const emptyResult: any = validateStorefrontConfig(emptyConfig);
+      expect(emptyResult.sections[0].items).toEqual([]);
+      expect(emptyResult.sections[0].title).toEqual({ en: '', ar: '', fr: '' });
+      expect(emptyResult.sections[0].subtitle).toEqual({ en: '', ar: '', fr: '' });
+
+      const sixIds = [
+        FEATURE_ITEM_1,
+        FEATURE_ITEM_2,
+        FEATURE_ITEM_3,
+        FEATURE_ITEM_4,
+        FEATURE_ITEM_5,
+        FEATURE_ITEM_6,
+      ];
+      const many = featuresOnly({
+        items: sixIds.map((id, index) =>
+          featureItem({
+            id,
+            icon: STOREFRONT_FEATURE_ICONS[index % STOREFRONT_FEATURE_ICONS.length],
+            heading: `Highlight ${index + 1}`,
+            description: `Description ${index + 1}`,
+          }),
+        ),
+      });
+      const manyResult: any = validateStorefrontConfig(many);
+      expect(manyResult.sections[0].items).toHaveLength(6);
+      expect(manyResult.sections[0].items.map((item: any) => item.id)).toEqual(sixIds);
+      expect(manyResult.sections[0].items.map((item: any) => item.heading.en)).toEqual([
+        'Highlight 1',
+        'Highlight 2',
+        'Highlight 3',
+        'Highlight 4',
+        'Highlight 5',
+        'Highlight 6',
+      ]);
+    });
+
+    it('keeps existing section types alongside the features grid', () => {
+      const config = fullConfig();
+      config.sections = [
+        config.sections[0],
+        featuresSection({ id: SECTION_IDS[1] }),
+        config.sections[6],
+      ];
+      const result: any = validateStorefrontConfig(config);
+      expect(result.sections.map((section: any) => section.type)).toEqual([
+        'hero',
+        'featuresGrid',
+        'promoBanner',
+      ]);
+      expect(result.sections[1].items).toHaveLength(2);
+    });
+
+    it('rejects a features grid item with a missing or empty heading', () => {
+      expectInvalid(
+        featuresOnly({ items: [{ id: FEATURE_ITEM_1, icon: 'truck', description: 'Description' }] }),
+        {
+          path: 'sections[0].items[0].heading',
+          reason: 'required',
+        },
+      );
+
+      for (const heading of ['   ', '', { en: '', ar: '', fr: '' }]) {
+        expectInvalid(featuresOnly({ items: [featureItem({ heading })] }), {
+          path: 'sections[0].items[0].heading',
+          reason: 'required',
+        });
+      }
+    });
+
+    it('rejects a features grid item with a missing or empty description', () => {
+      expectInvalid(
+        featuresOnly({ items: [{ id: FEATURE_ITEM_1, icon: 'truck', heading: 'Heading' }] }),
+        {
+          path: 'sections[0].items[0].description',
+          reason: 'required',
+        },
+      );
+
+      for (const description of ['   ', '', { en: '', ar: '', fr: '' }]) {
+        expectInvalid(featuresOnly({ items: [featureItem({ description })] }), {
+          path: 'sections[0].items[0].description',
+          reason: 'required',
+        });
+      }
+    });
+
+    it('rejects unknown or invalid feature icons', () => {
+      expectInvalid(featuresOnly({ items: [featureItem({ icon: 'rocket' })] }), {
+        path: 'sections[0].items[0].icon',
+        reason: 'invalid_value',
+      });
+      expectInvalid(featuresOnly({ items: [featureItem({ icon: '' })] }), {
+        path: 'sections[0].items[0].icon',
+        reason: 'invalid_value',
+      });
+      expectInvalid(featuresOnly({ items: [featureItem({ icon: 42 })] }), {
+        path: 'sections[0].items[0].icon',
+        reason: 'invalid_value',
+      });
+      expectInvalid(featuresOnly({ items: [featureItem({ icon: undefined })] }), {
+        path: 'sections[0].items[0].icon',
+        reason: 'invalid_value',
+      });
+    });
+
+    it('rejects invalid feature item ids, duplicates, unknown keys and bad item shapes', () => {
+      expectInvalid(featuresOnly({ items: [featureItem({ id: 'not-a-uuid' })] }), {
+        path: 'sections[0].items[0].id',
+        reason: 'invalid_uuid',
+      });
+
+      expectInvalid(featuresOnly({ items: [featureItem(), featureItem()] }), {
+        path: 'sections[0].items[1].id',
+        reason: 'duplicate_id',
+      });
+
+      expectInvalid(featuresOnly({ items: [featureItem({ order: 0 })] }), {
+        path: 'sections[0].items[0].order',
+        reason: 'unknown_property',
+      });
+
+      expectInvalid(featuresOnly({ items: ['not-an-object'] }), {
+        path: 'sections[0].items[0]',
+        reason: 'invalid_type',
+      });
+
+      expectInvalid(featuresOnly({ items: 'not-an-array' }), {
+        path: 'sections[0].items',
+        reason: 'invalid_type',
+      });
+
+      expectInvalid(featuresOnly({ items: undefined }), {
+        path: 'sections[0].items',
+        reason: 'invalid_type',
+      });
+    });
+
+    it('enforces features grid text limits and localized types', () => {
+      expectInvalid(
+        featuresOnly({
+          items: [featureItem({ heading: 'x'.repeat(STOREFRONT_LIMITS.maxFeatureHeading + 1) })],
+        }),
+        { path: 'sections[0].items[0].heading', reason: 'too_long' },
+      );
+
+      expectInvalid(
+        featuresOnly({
+          items: [
+            featureItem({ description: 'x'.repeat(STOREFRONT_LIMITS.maxFeatureDescription + 1) }),
+          ],
+        }),
+        { path: 'sections[0].items[0].description', reason: 'too_long' },
+      );
+
+      expectInvalid(
+        featuresOnly({ title: 'x'.repeat(STOREFRONT_LIMITS.maxSectionTitle + 1) }),
+        { path: 'sections[0].title', reason: 'too_long' },
+      );
+
+      expectInvalid(
+        featuresOnly({ subtitle: 'x'.repeat(STOREFRONT_LIMITS.maxFeaturesSubtitle + 1) }),
+        { path: 'sections[0].subtitle', reason: 'too_long' },
+      );
+
+      expectInvalid(
+        featuresOnly({
+          items: [featureItem({ heading: { en: 'ok', ar: 42, fr: '' } })],
+        }),
+        { path: 'sections[0].items[0].heading.ar', reason: 'invalid_type' },
+      );
+    });
+
+    it('rejects unknown features grid section properties', () => {
+      expectInvalid(featuresOnly({ productId: 'abcdefabcdefabcdefabcdef' }), {
+        path: 'sections[0].productId',
+        reason: 'unknown_property',
+      });
+    });
+
+    it('enforces the features grid item count limit', () => {
+      const items = Array.from({ length: STOREFRONT_LIMITS.maxFeatureItems }, (_, index) =>
+        featureItem({
+          id: `c${String(index + 1).padStart(7, '0')}-1111-4111-8111-${String(index + 1).padStart(12, '0')}`,
+        }),
+      );
+      expect(() => validateStorefrontConfig(featuresOnly({ items }))).not.toThrow();
+      expectInvalid(
+        featuresOnly({
+          items: [
+            ...items,
+            featureItem({ id: 'c9999999-9999-4999-8999-999999999999' }),
+          ],
+        }),
+        { path: 'sections[0].items', reason: 'max_items' },
+      );
     });
   });
 });

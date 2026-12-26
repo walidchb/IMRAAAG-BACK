@@ -471,6 +471,196 @@ describe('StorefrontService', () => {
       expect(categoryModel.find).not.toHaveBeenCalled();
       expect(boxModel.find).not.toHaveBeenCalled();
     });
+
+    it('persists FAQ items in order without requiring reference lookups', async () => {
+      const { service, configModel, productModel, categoryModel, boxModel } = build();
+      const faqSection = {
+        id: SECTION_IDS[0],
+        type: 'faq',
+        enabled: true,
+        title: 'FAQ',
+        subtitle: 'Help',
+        items: [
+          {
+            id: 'f1111111-1111-4111-8111-111111111111',
+            question: 'First?',
+            answer: 'First answer.',
+          },
+          {
+            id: 'f2222222-2222-4222-8222-222222222222',
+            question: 'Second?',
+            answer: 'Second answer.',
+          },
+        ],
+      };
+      const payload = configWith([faqSection]);
+      configModel.findOne.mockReturnValue(query(row({ draftRevision: 1 })));
+      configModel.findOneAndUpdate.mockReturnValue(
+        query(row({ draft: payload, draftRevision: 2 })),
+      );
+
+      const state = await service.saveDraft(storeA, 'actor', payload, 1);
+
+      expect(configModel.findOneAndUpdate).toHaveBeenCalledWith(
+        { storeId: storeA, draftRevision: 1 },
+        {
+          $set: {
+            draft: expect.objectContaining({
+              sections: [
+                expect.objectContaining({
+                  type: 'faq',
+                  items: [
+                    expect.objectContaining({ id: 'f1111111-1111-4111-8111-111111111111' }),
+                    expect.objectContaining({ id: 'f2222222-2222-4222-8222-222222222222' }),
+                  ],
+                }),
+              ],
+            }),
+            draftUpdatedAt: expect.any(Date),
+            draftUpdatedBy: 'actor',
+          },
+          $inc: { draftRevision: 1 },
+        },
+        { new: true },
+      );
+      const saved: any = state.draft.sections[0];
+      expect(saved.items.map((item: any) => item.question.en)).toEqual(['First?', 'Second?']);
+      expect(productModel.find).not.toHaveBeenCalled();
+      expect(categoryModel.find).not.toHaveBeenCalled();
+      expect(boxModel.find).not.toHaveBeenCalled();
+    });
+
+    it('rejects a malformed FAQ item before reading or writing', async () => {
+      const { service, configModel, productModel } = build();
+      const payload = configWith([
+        {
+          id: SECTION_IDS[0],
+          type: 'faq',
+          enabled: true,
+          title: 'FAQ',
+          subtitle: '',
+          items: [
+            {
+              id: 'f1111111-1111-4111-8111-111111111111',
+              question: 'Question?',
+              answer: '   ',
+            },
+          ],
+        },
+      ]);
+
+      await expectError(service.saveDraft(storeA, 'actor', payload, 0), (err) => {
+        expect(err.errorCode).toBe(AppErrorCode.STOREFRONT_CONFIG_INVALID);
+        expect(err.errorParams.path).toBe('sections[0].items[0].answer');
+        expect(err.errorParams.reason).toBe('required');
+      });
+      expect(configModel.findOne).not.toHaveBeenCalled();
+      expect(configModel.findOneAndUpdate).not.toHaveBeenCalled();
+      expect(productModel.find).not.toHaveBeenCalled();
+    });
+
+    it('persists features grid items in order without requiring reference lookups', async () => {
+      const { service, configModel, productModel, categoryModel, boxModel } = build();
+      const featuresSection = {
+        id: SECTION_IDS[0],
+        type: 'featuresGrid',
+        enabled: true,
+        title: 'Store highlights',
+        subtitle: 'Why shop with us',
+        items: [
+          {
+            id: 'c1111111-1111-4111-8111-111111111111',
+            icon: 'truck',
+            heading: 'Delivery to all 58 wilayas',
+            description: 'Home delivery or pickup point.',
+          },
+          {
+            id: 'c2222222-2222-4222-8222-222222222222',
+            icon: 'creditCard',
+            heading: 'Cash on delivery',
+            description: 'Pay when your order arrives.',
+          },
+        ],
+      };
+      const payload = configWith([featuresSection]);
+      configModel.findOne.mockReturnValue(query(row({ draftRevision: 1 })));
+      configModel.findOneAndUpdate.mockReturnValue(
+        query(row({ draft: payload, draftRevision: 2 })),
+      );
+
+      const state = await service.saveDraft(storeA, 'actor', payload, 1);
+
+      expect(configModel.findOneAndUpdate).toHaveBeenCalledWith(
+        { storeId: storeA, draftRevision: 1 },
+        {
+          $set: {
+            draft: expect.objectContaining({
+              sections: [
+                expect.objectContaining({
+                  type: 'featuresGrid',
+                  items: [
+                    expect.objectContaining({
+                      id: 'c1111111-1111-4111-8111-111111111111',
+                      icon: 'truck',
+                    }),
+                    expect.objectContaining({
+                      id: 'c2222222-2222-4222-8222-222222222222',
+                      icon: 'creditCard',
+                    }),
+                  ],
+                }),
+              ],
+            }),
+            draftUpdatedAt: expect.any(Date),
+            draftUpdatedBy: 'actor',
+          },
+          $inc: { draftRevision: 1 },
+        },
+        { new: true },
+      );
+      const saved: any = state.draft.sections[0];
+      expect(saved.items.map((item: any) => item.id)).toEqual([
+        'c1111111-1111-4111-8111-111111111111',
+        'c2222222-2222-4222-8222-222222222222',
+      ]);
+      expect(saved.items.map((item: any) => item.heading.en)).toEqual([
+        'Delivery to all 58 wilayas',
+        'Cash on delivery',
+      ]);
+      expect(productModel.find).not.toHaveBeenCalled();
+      expect(categoryModel.find).not.toHaveBeenCalled();
+      expect(boxModel.find).not.toHaveBeenCalled();
+    });
+
+    it('rejects a malformed features grid item before reading or writing', async () => {
+      const { service, configModel, productModel } = build();
+      const payload = configWith([
+        {
+          id: SECTION_IDS[0],
+          type: 'featuresGrid',
+          enabled: true,
+          title: 'Highlights',
+          subtitle: '',
+          items: [
+            {
+              id: 'c1111111-1111-4111-8111-111111111111',
+              icon: 'not-a-real-icon',
+              heading: 'Cash on delivery',
+              description: 'Pay when your order arrives.',
+            },
+          ],
+        },
+      ]);
+
+      await expectError(service.saveDraft(storeA, 'actor', payload, 0), (err) => {
+        expect(err.errorCode).toBe(AppErrorCode.STOREFRONT_CONFIG_INVALID);
+        expect(err.errorParams.path).toBe('sections[0].items[0].icon');
+        expect(err.errorParams.reason).toBe('invalid_value');
+      });
+      expect(configModel.findOne).not.toHaveBeenCalled();
+      expect(configModel.findOneAndUpdate).not.toHaveBeenCalled();
+      expect(productModel.find).not.toHaveBeenCalled();
+    });
   });
 
   describe('publish', () => {
